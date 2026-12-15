@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Antigravity IM — 飞书 / QQ / 钉钉 / 微信机器人</title>
+    <title>Antigravity IM — 飞书 / QQ / 钉钉 / 微信 / 企业微信机器人</title>
     <script src="/preload.js"></script>
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -12,13 +12,14 @@
       <header class="header">
         <div>
           <h1>Antigravity IM</h1>
-          <p class="subtitle">飞书 / QQ / 钉钉 / 微信机器人长连接桥接控制台</p>
+          <p class="subtitle">飞书 / QQ / 钉钉 / 微信 / 企业微信机器人长连接桥接控制台</p>
         </div>
         <div class="header-badges">
           <div id="status-badge" class="badge badge-stopped">飞书: 未连接</div>
           <div id="qq-status-badge" class="badge badge-stopped">QQ: 未连接</div>
           <div id="dt-status-badge" class="badge badge-stopped">钉钉: 未连接</div>
           <div id="wx-status-badge" class="badge badge-stopped">微信: 未连接</div>
+          <div id="wc-status-badge" class="badge badge-stopped">企微: 未连接</div>
         </div>
       </header>
 
@@ -27,6 +28,7 @@
         <button type="button" class="tab-btn" data-tab="qq">QQ 机器人</button>
         <button type="button" class="tab-btn" data-tab="dingtalk">钉钉机器人</button>
         <button type="button" class="tab-btn" data-tab="wechat">微信机器人</button>
+        <button type="button" class="tab-btn" data-tab="wecom">企业微信</button>
       </nav>
 
       <section id="alert-banner" class="alert hidden"></section>
@@ -458,6 +460,105 @@
               <button type="button" id="btn-wx-test" class="btn btn-secondary">测试凭证</button>
               <button type="submit" id="btn-wx-save" class="btn btn-primary">保存并重连</button>
               <button type="button" id="btn-wx-disconnect" class="btn btn-ghost">断开</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div id="panel-wecom" class="tab-panel hidden">
+        <section class="card">
+          <div class="card-header">
+            <h2>企业微信扫码一键连接（推荐）</h2>
+            <span class="meta">企业微信智能机器人 WebSocket 长连接</span>
+          </div>
+          <p class="qr-desc">
+            使用手机企业微信扫描二维码确认创建并绑定智能机器人，插件将自动保存 Bot ID 与 Secret 并建立 WebSocket 长连接。
+          </p>
+          <div class="actions">
+            <button type="button" id="btn-wc-qr-start" class="btn btn-primary">
+              扫码创建并连接企业微信机器人
+            </button>
+            <button type="button" id="btn-wc-qr-cancel" class="btn btn-ghost hidden">
+              取消扫码
+            </button>
+          </div>
+          <div id="wc-qr-panel" class="qr-panel hidden">
+            <div id="wc-qr-svg-box" class="qr-svg-box"></div>
+            <div class="qr-meta">
+              <div id="wc-qr-status-text" class="qr-status">请使用手机企业微信扫码确认...</div>
+              <a
+                id="wc-qr-open-link"
+                class="qr-link hidden"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                在浏览器中打开授权链接
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>企业微信机器人配置</h2>
+            <span id="wc-bot-meta" class="meta"></span>
+          </div>
+
+          <form id="wc-config-form" class="form-grid">
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="wc-enabled" name="enabled" />
+              <span>启用企业微信智能机器人长连接</span>
+            </label>
+
+            <label>
+              <span>Bot ID</span>
+              <input type="text" id="wc-botId" name="botId" placeholder="aib_xxxxxxxxxx" autocomplete="off" />
+            </label>
+
+            <label>
+              <span>Secret</span>
+              <input
+                type="password"
+                id="wc-secret"
+                name="secret"
+                placeholder="留空则保持已保存的密钥"
+                autocomplete="off"
+              />
+            </label>
+
+            <label>
+              <span>默认模型</span>
+              <select id="wc-defaultModel" name="defaultModel">
+                <option value="">跟随 Antigravity 默认</option>
+              </select>
+            </label>
+
+            <label>
+              <span>默认项目 ID（可选）</span>
+              <input
+                type="text"
+                id="wc-defaultProjectId"
+                name="defaultProjectId"
+                placeholder="可选 UUID"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="full-span">
+              <span>允许访问的 UserID 白名单（可选，逗号或换行分隔；留空允许所有人）</span>
+              <textarea
+                id="wc-allowUserIds"
+                name="allowUserIds"
+                rows="2"
+                placeholder="zhangsan, lisi"
+              ></textarea>
+            </label>
+
+            <div class="actions full-span">
+              <button type="button" id="btn-wc-test" class="btn btn-secondary">测试凭证</button>
+              <button type="submit" id="btn-wc-save" class="btn btn-primary">保存并重连</button>
+              <button type="button" id="btn-wc-disconnect" class="btn btn-ghost">断开</button>
             </div>
           </form>
         </section>

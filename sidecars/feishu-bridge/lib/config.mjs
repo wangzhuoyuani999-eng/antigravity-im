@@ -47,6 +47,15 @@ export const DEFAULT_CONFIG = Object.freeze({
     defaultProjectId: '',
     turnTimeoutMs: 600000,
   },
+  wecom: {
+    enabled: false,
+    botId: '',
+    secret: '',
+    allowUserIds: [],
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
 });
 
 export function resolveDataDir(env = process.env, homeDir = homedir()) {
@@ -284,27 +293,67 @@ function normalizeWechatSection(raw = {}, base = DEFAULT_CONFIG.wechat) {
   };
 }
 
+function normalizeWecomSection(raw = {}, base = DEFAULT_CONFIG.wecom) {
+  let secret = base.secret || '';
+  if (raw?.clearSecret === true) {
+    secret = '';
+  } else if (typeof raw?.secret === 'string') {
+    const candidate = raw.secret.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      secret = candidate;
+    }
+  }
+
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    botId: typeof raw?.botId === 'string' ? raw.botId.trim() : String(base.botId || '').trim(),
+    secret,
+    allowUserIds:
+      raw?.allowUserIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowUserIds)
+        : normalizeAllowOpenIds(base.allowUserIds),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
 export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const baseFeishu = existing?.feishu ?? DEFAULT_CONFIG.feishu;
   const baseQq = existing?.qq ?? DEFAULT_CONFIG.qq;
   const baseDingtalk = existing?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
   const baseWechat = existing?.wechat ?? DEFAULT_CONFIG.wechat;
+  const baseWecom = existing?.wecom ?? DEFAULT_CONFIG.wecom;
   const hasFeishuKey = Boolean(incoming?.feishu && typeof incoming.feishu === 'object');
   const hasQqKey = Boolean(incoming?.qq && typeof incoming.qq === 'object');
   const hasDingtalkKey = Boolean(incoming?.dingtalk && typeof incoming.dingtalk === 'object');
   const hasWechatKey = Boolean(incoming?.wechat && typeof incoming.wechat === 'object');
-  const isFlatFeishu = !hasFeishuKey && !hasQqKey && !hasDingtalkKey && !hasWechatKey;
+  const hasWecomKey = Boolean(incoming?.wecom && typeof incoming.wecom === 'object');
+  const isFlatFeishu = !hasFeishuKey && !hasQqKey && !hasDingtalkKey && !hasWechatKey && !hasWecomKey;
 
   const rawFeishu = hasFeishuKey ? incoming.feishu : isFlatFeishu ? incoming : {};
   const rawQq = hasQqKey ? incoming.qq : {};
   const rawDingtalk = hasDingtalkKey ? incoming.dingtalk : {};
   const rawWechat = hasWechatKey ? incoming.wechat : {};
+  const rawWecom = hasWecomKey ? incoming.wecom : {};
 
   return {
     feishu: normalizeFeishuSection(rawFeishu, baseFeishu),
     qq: normalizeQqSection(rawQq, baseQq),
     dingtalk: normalizeDingtalkSection(rawDingtalk, baseDingtalk),
     wechat: normalizeWechatSection(rawWechat, baseWechat),
+    wecom: normalizeWecomSection(rawWecom, baseWecom),
   };
 }
 
@@ -332,6 +381,7 @@ export function maskConfigForUi(config) {
   const qq = config?.qq ?? DEFAULT_CONFIG.qq;
   const dingtalk = config?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
   const wechat = config?.wechat ?? DEFAULT_CONFIG.wechat;
+  const wecom = config?.wecom ?? DEFAULT_CONFIG.wecom;
   return {
     feishu: {
       ...feishu,
@@ -356,6 +406,12 @@ export function maskConfigForUi(config) {
       botToken: '',
       hasBotToken: Boolean(wechat.botToken),
       botTokenMasked: maskSecret(wechat.botToken),
+    },
+    wecom: {
+      ...wecom,
+      secret: '',
+      hasSecret: Boolean(wecom.secret),
+      secretMasked: maskSecret(wecom.secret),
     },
   };
 }

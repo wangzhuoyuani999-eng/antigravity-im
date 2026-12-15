@@ -2,13 +2,13 @@
   "name": "antigravity-im",
   "displayName": "Antigravity IM",
   "version": "0.1.0",
-  "description": "Connect Feishu (Lark), QQ, DingTalk, and WeChat bots to local Antigravity conversations via long connection and QR onboarding.",
+  "description": "Connect Feishu (Lark), QQ, DingTalk, WeChat, and WeCom bots to local Antigravity conversations via long connection and QR onboarding.",
   "homepage": "https://github.com/wangzhuoyuani999-eng/antigravity-im",
   "repository": "https://github.com/wangzhuoyuani999-eng/antigravity-im",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Antigravity IM sidecar panel to configure Feishu, QQ, DingTalk, or WeChat",
-    "Check the Feishu, QQ, DingTalk, and WeChat IM bridge connection status",
+    "Open the Antigravity IM sidecar panel to configure Feishu, QQ, DingTalk, WeChat, or WeCom",
+    "Check the Feishu, QQ, DingTalk, WeChat, and WeCom IM bridge connection status",
     "List active IM to Antigravity conversation bindings"
   ]
 }

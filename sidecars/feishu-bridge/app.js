@@ -106,6 +106,9 @@ let lastHandledDtQrErrorKey = '';
 let lastRenderedWxQrKey = '';
 let lastHandledWxQrSuccessId = '';
 let lastHandledWxQrErrorKey = '';
+let lastRenderedWcQrKey = '';
+let lastHandledWcQrSuccessId = '';
+let lastHandledWcQrErrorKey = '';
 let pollTimerId = null;
 let currentPollIntervalMs = 5000;
 
@@ -117,7 +120,9 @@ function setActiveTab(tab) {
         ? 'dingtalk'
         : tab === 'wechat'
           ? 'wechat'
-          : 'feishu';
+          : tab === 'wecom'
+            ? 'wecom'
+            : 'feishu';
   document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
   });
@@ -125,6 +130,76 @@ function setActiveTab(tab) {
   $('panel-qq').classList.toggle('hidden', target !== 'qq');
   $('panel-dingtalk').classList.toggle('hidden', target !== 'dingtalk');
   $('panel-wechat').classList.toggle('hidden', target !== 'wechat');
+  $('panel-wecom').classList.toggle('hidden', target !== 'wecom');
+}
+
+function renderWecomQrState(qr, fullState) {
+  const panel = $('wc-qr-panel');
+  const svgBox = $('wc-qr-svg-box');
+  const statusEl = $('wc-qr-status-text');
+  const linkEl = $('wc-qr-open-link');
+  const cancelBtn = $('btn-wc-qr-cancel');
+  const startBtn = $('btn-wc-qr-start');
+
+  if (!qr || qr.state === 'idle' || qr.state === 'cancelled') {
+    panel.classList.add('hidden');
+    cancelBtn.classList.add('hidden');
+    startBtn.disabled = false;
+    lastRenderedWcQrKey = '';
+    svgBox.innerHTML = '';
+    return;
+  }
+
+  const isActive = QR_ACTIVE_STATES.has(qr.state);
+  cancelBtn.classList.toggle('hidden', !isActive);
+  startBtn.disabled = qr.state === 'starting' || qr.state === 'connecting';
+
+  if (qr.qrSvg) {
+    panel.classList.remove('hidden');
+    const renderKey = `${qr.sessionId}:${qr.qrSvg.length}`;
+    if (lastRenderedWcQrKey !== renderKey) {
+      svgBox.innerHTML = qr.qrSvg;
+      lastRenderedWcQrKey = renderKey;
+    }
+    if (qr.url) {
+      linkEl.href = qr.url;
+      linkEl.classList.remove('hidden');
+    } else {
+      linkEl.classList.add('hidden');
+    }
+
+    const remainSec = qr.expiresAt
+      ? Math.max(0, Math.ceil((qr.expiresAt - Date.now()) / 1000))
+      : 0;
+    const prefix =
+      qr.state === 'connecting'
+        ? '授权成功，正在保存凭证并建立企业微信 WebSocket 长连接...'
+        : '请使用手机企业微信扫码确认授权';
+    statusEl.textContent =
+      remainSec > 0 && qr.state !== 'connecting'
+        ? `${prefix}（剩余 ${remainSec}s）`
+        : prefix;
+    return;
+  }
+
+  panel.classList.add('hidden');
+  svgBox.innerHTML = '';
+  lastRenderedWcQrKey = '';
+
+  if (qr.state === 'success' && qr.sessionId && qr.sessionId !== lastHandledWcQrSuccessId) {
+    lastHandledWcQrSuccessId = qr.sessionId;
+    const botLabel = qr.result?.botName ? `「${qr.result.botName}」` : '';
+    showAlert(`企业微信扫码授权成功！已自动保存凭证并连接机器人${botLabel}。`, 'success');
+    if (fullState) {
+      renderState(fullState, { hydrateForm: true });
+    }
+  } else if (qr.state === 'expired' || qr.state === 'error') {
+    const errKey = `${qr.sessionId}:${qr.state}:${qr.error || ''}`;
+    if (errKey !== lastHandledWcQrErrorKey) {
+      lastHandledWcQrErrorKey = errKey;
+      showAlert(qr.error || '企业微信扫码授权失败，请重试。', 'error');
+    }
+  }
 }
 
 function renderWechatQrState(qr, fullState) {
@@ -406,12 +481,13 @@ function renderQrState(qr, fullState) {
   }
 }
 
-function scheduleNextPoll(feishuQr, qqQr, dingtalkQr, wechatQr) {
+function scheduleNextPoll(feishuQr, qqQr, dingtalkQr, wechatQr, wecomQr) {
   const active =
     (feishuQr && QR_ACTIVE_STATES.has(feishuQr.state)) ||
     (qqQr && QR_ACTIVE_STATES.has(qqQr.state)) ||
     (dingtalkQr && QR_ACTIVE_STATES.has(dingtalkQr.state)) ||
-    (wechatQr && QR_ACTIVE_STATES.has(wechatQr.state));
+    (wechatQr && QR_ACTIVE_STATES.has(wechatQr.state)) ||
+    (wecomQr && QR_ACTIVE_STATES.has(wecomQr.state));
   const targetMs = active ? 2000 : 5000;
   if (pollTimerId && currentPollIntervalMs === targetMs) return;
   if (pollTimerId) clearInterval(pollTimerId);
@@ -446,6 +522,12 @@ function renderState(state, { hydrateForm = false } = {}) {
   wxBadge.className = `badge badge-${wxStatusKey}`;
   wxBadge.textContent = `微信: ${STATE_LABEL[wxStatusKey] || wxStatusKey}`;
 
+  const wcStatus = state?.wecomStatus || {};
+  const wcBadge = $('wc-status-badge');
+  const wcStatusKey = wcStatus.state || 'stopped';
+  wcBadge.className = `badge badge-${wcStatusKey}`;
+  wcBadge.textContent = `企微: ${STATE_LABEL[wcStatusKey] || wcStatusKey}`;
+
   const botParts = [];
   if (status.botName) botParts.push(`机器人: ${status.botName}`);
   if (status.botOpenId) botParts.push(`OpenID: ${status.botOpenId}`);
@@ -466,7 +548,16 @@ function renderState(state, { hydrateForm = false } = {}) {
   if (wxStatus.userId) wxBotParts.push(`UserID: ${wxStatus.userId}`);
   $('wx-bot-meta').textContent = wxBotParts.join(' · ');
 
-  const errMsg = status.lastError || qqStatus.lastError || dtStatus.lastError || wxStatus.lastError;
+  const wcBotParts = [];
+  if (wcStatus.botId) wcBotParts.push(`BotID: ${wcStatus.botId}`);
+  $('wc-bot-meta').textContent = wcBotParts.join(' · ');
+
+  const errMsg =
+    status.lastError ||
+    qqStatus.lastError ||
+    dtStatus.lastError ||
+    wxStatus.lastError ||
+    wcStatus.lastError;
   if (errMsg) {
     showAlert(`连接状态异常: ${errMsg}`, 'error');
   }
@@ -528,6 +619,19 @@ function renderState(state, { hydrateForm = false } = {}) {
     $('wx-allowUserIds').value = Array.isArray(wxCfg.allowUserIds)
       ? wxCfg.allowUserIds.join(', ')
       : '';
+
+    const wcCfg = state?.config?.wecom || {};
+    $('wc-enabled').checked = Boolean(wcCfg.enabled);
+    $('wc-botId').value = wcCfg.botId || '';
+    $('wc-secret').value = '';
+    $('wc-secret').placeholder = wcCfg.hasSecret
+      ? `已保存 (${wcCfg.secretMasked})，留空保持不变`
+      : '输入企业微信 Bot Secret';
+    renderModelSelect('wc-defaultModel', models, defaultModelId, wcCfg.defaultModel || '');
+    $('wc-defaultProjectId').value = wcCfg.defaultProjectId || '';
+    $('wc-allowUserIds').value = Array.isArray(wcCfg.allowUserIds)
+      ? wcCfg.allowUserIds.join(', ')
+      : '';
   } else {
     if (models.length > 0 || $('defaultModel').options.length <= 1) {
       renderModelSelect('defaultModel', models, defaultModelId, $('defaultModel').value);
@@ -540,6 +644,9 @@ function renderState(state, { hydrateForm = false } = {}) {
     }
     if (models.length > 0 || $('wx-defaultModel').options.length <= 1) {
       renderModelSelect('wx-defaultModel', models, defaultModelId, $('wx-defaultModel').value);
+    }
+    if (models.length > 0 || $('wc-defaultModel').options.length <= 1) {
+      renderModelSelect('wc-defaultModel', models, defaultModelId, $('wc-defaultModel').value);
     }
   }
 
@@ -605,7 +712,21 @@ function renderState(state, { hydrateForm = false } = {}) {
   renderQqQrState(state?.qqQr, hydrateForm ? null : state);
   renderDingtalkQrState(state?.dingtalkQr, hydrateForm ? null : state);
   renderWechatQrState(state?.wechatQr, hydrateForm ? null : state);
-  scheduleNextPoll(state?.qr, state?.qqQr, state?.dingtalkQr, state?.wechatQr);
+  renderWecomQrState(state?.wecomQr, hydrateForm ? null : state);
+  scheduleNextPoll(state?.qr, state?.qqQr, state?.dingtalkQr, state?.wechatQr, state?.wecomQr);
+}
+
+function readWecomFormConfig() {
+  return {
+    wecom: {
+      enabled: $('wc-enabled').checked,
+      botId: $('wc-botId').value.trim(),
+      secret: $('wc-secret').value.trim(),
+      defaultModel: $('wc-defaultModel').value.trim(),
+      defaultProjectId: $('wc-defaultProjectId').value.trim(),
+      allowUserIds: $('wc-allowUserIds').value,
+    },
+  };
 }
 
 function readWechatFormConfig() {
@@ -937,6 +1058,69 @@ $('btn-wx-qr-cancel').addEventListener('click', async () => {
   }
 });
 
+$('wc-config-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('btn-wc-save').disabled = true;
+  try {
+    showAlert('正在保存并重连企业微信机器人...', 'info');
+    const nextState = await requestJson('/api/wecom/config', 'POST', readWecomFormConfig());
+    renderState(nextState, { hydrateForm: true });
+    if (!nextState?.wecomStatus?.lastError) {
+      showAlert('企业微信配置已保存，已应用最新连接状态。', 'success');
+    }
+  } catch (err) {
+    showAlert(`企业微信保存失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-wc-save').disabled = false;
+  }
+});
+
+$('btn-wc-test').addEventListener('click', async () => {
+  $('btn-wc-test').disabled = true;
+  try {
+    showAlert('正在测试企业微信凭证...', 'info');
+    const info = await requestJson('/api/wecom/test', 'POST', readWecomFormConfig());
+    showAlert(`企业微信凭证有效！BotID: ${info.botId || '-'}`, 'success');
+  } catch (err) {
+    showAlert(`企业微信凭证校验失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-wc-test').disabled = false;
+  }
+});
+
+$('btn-wc-disconnect').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/wecom/disconnect', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已断开企业微信 WebSocket 长连接。', 'success');
+  } catch (err) {
+    showAlert(`断开失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-wc-qr-start').addEventListener('click', async () => {
+  $('btn-wc-qr-start').disabled = true;
+  try {
+    showAlert('正在生成企业微信授权二维码...', 'info');
+    const nextState = await requestJson('/api/wecom/qr/start', 'POST', {});
+    showAlert('');
+    renderState(nextState, { hydrateForm: false });
+  } catch (err) {
+    $('btn-wc-qr-start').disabled = false;
+    showAlert(`生成企业微信二维码失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-wc-qr-cancel').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/wecom/qr/cancel', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已取消企业微信扫码连接。', 'info');
+  } catch (err) {
+    showAlert(`取消失败: ${err.message}`, 'error');
+  }
+});
+
 $('btn-refresh').addEventListener('click', async () => {
   try {
     await refreshState({ hydrateForm: false });
@@ -962,6 +1146,6 @@ void refreshState({ hydrateForm: true }).catch((err) => {
   showAlert(`初始化失败: ${err.message}`, 'error');
 });
 
-scheduleNextPoll(null, null, null, null);
+scheduleNextPoll(null, null, null, null, null);
 
 })();

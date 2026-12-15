@@ -65,6 +65,7 @@ body {
 
 .channel-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   border-bottom: 1px solid var(--border-primary);
   padding-bottom: 8px;

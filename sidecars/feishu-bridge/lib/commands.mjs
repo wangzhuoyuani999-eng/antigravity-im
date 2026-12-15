@@ -45,7 +45,9 @@ export async function handleCommand({
         ? 'dingtalk'
         : normalizedChannel === 'wechat'
           ? 'wechat'
-          : 'feishu';
+          : normalizedChannel === 'wecom'
+            ? 'wecom'
+            : 'feishu';
   const activeStatus = channelStatus || feishuStatus;
   const channelCfg = config?.[activeChannel] || config?.feishu || {};
   const channelLabel =
@@ -55,7 +57,9 @@ export async function handleCommand({
         ? '钉钉通道'
         : activeChannel === 'wechat'
           ? '微信通道'
-          : '飞书通道';
+          : activeChannel === 'wecom'
+            ? '企业微信通道'
+            : '飞书通道';
   const defaultChatTitle =
     activeChannel === 'qq'
       ? 'QQ Chat'
@@ -63,7 +67,9 @@ export async function handleCommand({
         ? 'DingTalk Chat'
         : activeChannel === 'wechat'
           ? 'WeChat Chat'
-          : 'Feishu Chat';
+          : activeChannel === 'wecom'
+            ? 'WeCom Chat'
+            : 'Feishu Chat';
 
   const binding = store.get(chatKey);
   const catalog = await getModelCatalog().catch(() => ({ models: [], defaultModelId: '' }));

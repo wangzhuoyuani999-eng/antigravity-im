@@ -13,6 +13,9 @@ export function makeChatKey({ channel = 'feishu', chatId, rootId = '', threadMod
   if (cleanChannel === 'wechat') {
     return `wechat:${cleanChatId}`;
   }
+  if (cleanChannel === 'wecom') {
+    return `wecom:${cleanChatId}`;
+  }
   if (threadMode && cleanRootId) {
     return `feishu:${cleanChatId}:thread:${cleanRootId}`;
   }

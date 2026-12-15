@@ -135,7 +135,7 @@ function main() {
   console.log('\nNext steps:');
   console.log('1. Open Antigravity and enable/open the "Antigravity IM" plugin panel.');
   console.log(
-    '2. Choose Feishu/Lark, QQ, DingTalk, or WeChat and scan the QR code (or enter credentials) to connect.'
+    '2. Choose Feishu/Lark, QQ, DingTalk, WeChat, or WeCom and scan the QR code (or enter credentials) to connect.'
   );
 }
 

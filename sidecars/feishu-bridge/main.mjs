@@ -23,6 +23,8 @@ import { createRouter } from './lib/router.mjs';
 import { BindingStore } from './lib/store.mjs';
 import { createWechatChannel } from './lib/wechat-channel.mjs';
 import { createWechatQrManager } from './lib/wechat-qr.mjs';
+import { createWecomChannel } from './lib/wecom-channel.mjs';
+import { createWecomQrManager } from './lib/wecom-qr.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
@@ -75,6 +77,7 @@ export async function createBridgeRuntime({
   const qqChannel = createQqChannel({ logger });
   const dingtalkChannel = createDingtalkChannel({ logger });
   const wechatChannel = createWechatChannel({ logger });
+  const wecomChannel = createWecomChannel({ logger });
   const qrManager = createFeishuQrManager({
     logger,
     onComplete: async ({ appId, appSecret, domain, openId, addSelfToAllowlist }) => {
@@ -158,6 +161,20 @@ export async function createBridgeRuntime({
       return { botName: status?.botName || botId || '' };
     },
   });
+  const wecomQrManager = createWecomQrManager({
+    logger,
+    onComplete: async ({ botId, secret }) => {
+      config = saveConfig(dataDir, {
+        wecom: {
+          enabled: true,
+          botId,
+          secret,
+        },
+      });
+      const status = await wecomChannel.start(config, router.handleIncomingWecomMessage);
+      return { botName: status?.botName || botId || '' };
+    },
+  });
 
   let modelCatalogCache = { models: [], defaultModelId: '', fetchedAt: 0 };
 
@@ -202,6 +219,7 @@ export async function createBridgeRuntime({
     qqChannel,
     dingtalkChannel,
     wechatChannel,
+    wecomChannel,
     getModelCatalog,
     appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || '',
     logger,
@@ -221,6 +239,7 @@ export async function createBridgeRuntime({
       qqStatus: qqChannel.getStatus(),
       dingtalkStatus: dingtalkChannel.getStatus(),
       wechatStatus: wechatChannel.getStatus(),
+      wecomStatus: wecomChannel.getStatus(),
       bindings: store.list(),
       logs: router.getLogs().slice(-50).reverse(),
       models: catalog.models,
@@ -229,6 +248,7 @@ export async function createBridgeRuntime({
       qqQr: qqQrManager.getState(),
       dingtalkQr: dingtalkQrManager.getState(),
       wechatQr: wechatQrManager.getState(),
+      wecomQr: wecomQrManager.getState(),
       runtime: {
         lsAvailable: agyClient.isLsAvailable(),
         dataDir,
@@ -503,6 +523,67 @@ export async function createBridgeRuntime({
         };
       }
 
+      if (pathname === '/api/wecom/config' && method === 'POST') {
+        const wcPayload =
+          data?.wecom && typeof data.wecom === 'object' ? data.wecom : data || {};
+        config = saveConfig(dataDir, { wecom: wcPayload });
+        await wecomChannel.start(config, router.handleIncomingWecomMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wecom/test' && method === 'POST') {
+        const wcPayload =
+          data?.wecom && typeof data.wecom === 'object' ? data.wecom : data || {};
+        const candidate = normalizeConfig({ wecom: wcPayload }, config);
+        const info = await wecomChannel.testConnection(candidate);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(info),
+        };
+      }
+
+      if (pathname === '/api/wecom/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await wecomChannel.start(config, router.handleIncomingWecomMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wecom/disconnect' && method === 'POST') {
+        await wecomChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wecom/qr/start' && method === 'POST') {
+        await wecomQrManager.start();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wecom/qr/cancel' && method === 'POST') {
+        wecomQrManager.cancel();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
       if (pathname === '/api/bindings/delete' && method === 'POST') {
         const chatKey = String(data?.chatKey || '').trim();
         if (!chatKey) {
@@ -549,6 +630,9 @@ export async function createBridgeRuntime({
     if (config?.wechat?.enabled && config?.wechat?.botToken) {
       await wechatChannel.start(config, router.handleIncomingWechatMessage);
     }
+    if (config?.wecom?.enabled && config?.wecom?.botId && config?.wecom?.secret) {
+      await wecomChannel.start(config, router.handleIncomingWecomMessage);
+    }
   }
 
   async function shutdown() {
@@ -556,10 +640,12 @@ export async function createBridgeRuntime({
     qqQrManager.dispose();
     dingtalkQrManager.dispose();
     wechatQrManager.dispose();
+    wecomQrManager.dispose();
     await feishuChannel.stop();
     await qqChannel.stop();
     await dingtalkChannel.stop();
     await wechatChannel.stop();
+    await wecomChannel.stop();
     await hookServer.close();
   }
 
@@ -647,6 +733,12 @@ export async function startBridgeServer({ port = Number(process.env.PORT || 3849
       ['/api/wechat/disconnect', 'POST'],
       ['/api/wechat/qr/start', 'POST'],
       ['/api/wechat/qr/cancel', 'POST'],
+      ['/api/wecom/config', 'POST'],
+      ['/api/wecom/test', 'POST'],
+      ['/api/wecom/reconnect', 'POST'],
+      ['/api/wecom/disconnect', 'POST'],
+      ['/api/wecom/qr/start', 'POST'],
+      ['/api/wecom/qr/cancel', 'POST'],
       ['/api/bindings/delete', 'POST'],
     ];
 
