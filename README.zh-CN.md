@@ -4,12 +4,12 @@
 
 # Antigravity IM
 
-为 **Google Antigravity** 打造的 IM 桥接插件 —— 已支持 **飞书 / Lark**、**QQ 机器人** 与 **钉钉** 官方长连接及扫码授权收发消息。
+为 **Google Antigravity** 打造的 IM 桥接插件 —— 已支持 **飞书 / Lark**、**QQ 机器人**、**钉钉** 与 **微信** 官方长连接 / iLink 长轮询及扫码授权收发消息。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-10b981?style=flat-square)](package.json)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#安装与快速开始)
-[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20Lark%20%7C%20QQ%20%7C%20DingTalk-0ea5e9?style=flat-square)](#飞书--lark-开放平台配置)
+[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20Lark%20%7C%20QQ%20%7C%20DingTalk%20%7C%20WeChat-0ea5e9?style=flat-square)](#飞书--lark-开放平台配置)
 
 [English](README.md) | 简体中文
 
@@ -21,8 +21,8 @@
 
 ## 核心特性
 
-- **多平台 WebSocket / Stream 长连接（无需公网 IP）**：原生支持 **飞书 / Lark**（`@larksuiteoapi/node-sdk`）、**QQ 机器人**（`@tencent-connect/qqbot-nodejs`）与 **钉钉**（`dingtalk-stream`）长连接，无需公网域名、内网穿透或 Webhook 回调地址。
-- **扫码一键连接**：支持直接在控制面板使用手机飞书/Lark、手机 QQ（`@tencent-connect/qqbot-connector`）或手机钉钉扫码授权，自动保存凭证并上线，免去手动复制 `App ID` / `App Secret`。
+- **多平台官方长连接 / 长轮询（无需公网 IP）**：原生支持 **飞书 / Lark**（`@larksuiteoapi/node-sdk`）、**QQ 机器人**（`@tencent-connect/qqbot-nodejs`）、**钉钉**（`dingtalk-stream`）与 **微信**（腾讯 iLink `getupdates` 长轮询），无需公网域名、内网穿透或 Webhook 回调地址。
+- **扫码一键连接**：支持直接在控制面板使用手机飞书/Lark、手机 QQ（`@tencent-connect/qqbot-connector`）、手机钉钉或手机微信（`ilinkai.weixin.qq.com`）扫码授权，自动保存凭证并上线，免去手动复制密钥。
 - **支持飞书国内版与 Lark 国际版**：可在控制面板中一键切换 `feishu`（飞书）与 `lark`（Lark）平台区域。
 - **私聊与群聊智能路由**：支持单聊直接对话与群聊 `@机器人` 触发（默认仅在 `@机器人` 时响应，也可关闭限制响应全群消息）。
 - **可选话题（Thread）隔离**：开启飞书 Thread 模式后，按话题 `root_id` 自动隔离并绑定独立的 Antigravity 会话。
@@ -37,11 +37,12 @@
 
 ```text
 飞书 / Lark 客户端 (私聊 / 群聊 @机器人 / 话题) ──┐
-QQ 客户端 (C2C 单聊 / 群聊 @机器人)              ──┼─► 官方 WebSocket / Stream 长连接 (无需公网 IP)
-钉钉客户端 (私聊 / 群聊 @机器人)                  ──┘
+QQ 客户端 (C2C 单聊 / 群聊 @机器人)              ──┼─► 官方 WS / Stream / iLink 长轮询 (无需公网 IP)
+钉钉客户端 (私聊 / 群聊 @机器人)                  ──┤
+微信客户端 (iLink 单聊)                           ──┘
                                                   ▼
 Sidecar: sidecars/feishu-bridge/main.mjs
-   ├── 控制台 Web UI (飞书 / QQ / 钉钉标签页、扫码绑定、实时 Antigravity 模型列表、会话绑定、日志)
+   ├── 控制台 Web UI (飞书 / QQ / 钉钉 / 微信标签页、扫码绑定、实时 Antigravity 模型列表、会话绑定、日志)
    ├── 模型目录: LanguageServerService/GetCascadeModelConfigData
    ├── 创建会话: ConversationService/CreateConversation (回退: agentapi new-conversation)
    ├── 多轮续写: agentapi send-message --as-user <conversationId> <text>
@@ -107,6 +108,15 @@ Sidecar: sidecars/feishu-bridge/main.mjs
 - **方式二：手动配置 Client ID 与 Client Secret**：填入钉钉开放平台自建应用的 `Client ID (AppKey)` 与 `Client Secret (AppSecret)`（需开启机器人能力并选择 Stream 模式），点击 **测试凭证** 或 **保存并重连**。
 
 支持钉钉单聊与群聊 `@机器人` 消息，通过 `sessionWebhook` 以 Markdown 格式自动分片回复。
+
+---
+
+## 微信机器人配置
+
+在 **Antigravity IM** 控制面板切换到 **「微信机器人」** 标签页：
+
+- **扫码一键连接（推荐）**：点击 **「扫码连接微信机器人」**（可选勾选「仅允许扫码本人访问」自动将自己的用户 ID 加入白名单），使用手机微信扫描二维码并在手机端点击确认授权，插件会自动保存 `botToken`、`botId`、`userId` 与区域 `baseUrl`（`0600` 权限）、启用微信通道并开启腾讯 iLink `getupdates` 长轮询。
+- **斜杠命令与多轮对话**：支持微信单聊对话、`context_token` 上下文关联、自动文本分片回复以及全部斜杠命令（`/help`、`/new`、`/status`、`/sessions`、`/session`、`/model`、`/reset`）。
 
 ---
 
@@ -178,8 +188,8 @@ npm run dev
 
 插件的所有本地配置、会话绑定和运行时密钥均保存在 `$ANTIGRAVITY_APP_DATA_DIR/antigravity-im/` 目录下（默认 `~/.gemini/antigravity/antigravity-im/`）：
 
-- `config.json`（`0600` 权限）— `feishu`、`qq` 与 `dingtalk` 配置段（凭证、白名单、`defaultModel`、`defaultProjectId`、`turnTimeoutMs` 等）。
-- `bindings.json`（`0600` 权限）— 聊天键（`feishu:<chatId>`、`feishu:<chatId>:thread:<rootId>`、`qq:c2c:<openid>`、`qq:group:<groupOpenid>`、`dingtalk:p2p:<cid>`、`dingtalk:group:<cid>`）与 Antigravity `conversationId` 的持久化映射。
+- `config.json`（`0600` 权限）— `feishu`、`qq`、`dingtalk` 与 `wechat` 配置段（凭证、白名单、`defaultModel`、`defaultProjectId`、`turnTimeoutMs` 等）。
+- `bindings.json`（`0600` 权限）— 聊天键（`feishu:<chatId>`、`feishu:<chatId>:thread:<rootId>`、`qq:c2c:<openid>`、`qq:group:<groupOpenid>`、`dingtalk:p2p:<cid>`、`dingtalk:group:<cid>`、`wechat:<userId>`）与 Antigravity `conversationId` 的持久化映射。
 - `runtime.json`（`0600` 权限）— 本地 Hook 接收服务的随机端口与 Bearer 鉴权令牌，供 `hooks/on-event.mjs` 转发事件使用。
 
 ### 支持的环境变量
@@ -219,6 +229,8 @@ antigravity-im/
 │       ├── qq-qr.mjs                  # QQ 机器人扫码连接管理器
 │       ├── dingtalk-channel.mjs       # 钉钉 Stream 客户端与 sessionWebhook 回复封装
 │       ├── dingtalk-qr.mjs            # 钉钉扫码一键注册管理器
+│       ├── wechat-channel.mjs         # 微信 iLink 长轮询客户端与 sendmessage 回复封装
+│       ├── wechat-qr.mjs              # 微信 iLink 扫码连接管理器
 │       ├── hook-server.mjs            # 本地鉴权 Hook 接收服务
 │       ├── router.mjs                 # 多通道消息队列、任务生命周期与回复路由
 │       ├── store.mjs                  # 会话绑定持久化存储
@@ -239,7 +251,7 @@ npm test
 - **消息类型**：当前支持 **文本 (`text`)** 与 **富文本 (`post`)** 消息；图片、文件、语音等附件暂未接入。
 - **进度展示**：通过 `PostToolUse` 与 `Stop` 事件更新卡片进度，并非逐 Token 流式输出。
 - **权限审批**：后台会话遵循本地 Antigravity 权限策略；如触发需要人工确认的交互审批，需回到桌面端处理。
-- **多平台扩展**：目前已支持 **飞书 / Lark**、**QQ 机器人** 与 **钉钉**；后续计划扩展企业微信、Slack、Telegram、Discord 等更多 IM 平台。
+- **多平台扩展**：目前已支持 **飞书 / Lark**、**QQ 机器人**、**钉钉** 与 **微信**；后续计划扩展企业微信、Slack、Telegram、Discord 等更多 IM 平台。
 
 ---
 

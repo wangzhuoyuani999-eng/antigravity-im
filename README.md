@@ -4,12 +4,12 @@
 
 # Antigravity IM
 
-Connect IM platforms to local **Google Antigravity** conversations — supporting **Feishu / Lark**, **QQ Bot**, and **DingTalk** via WebSocket / Stream long connection and QR-code onboarding.
+Connect IM platforms to local **Google Antigravity** conversations — supporting **Feishu / Lark**, **QQ Bot**, **DingTalk**, and **WeChat** via WebSocket / Stream / iLink long-poll connections and QR-code onboarding.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-10b981?style=flat-square)](package.json)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#installation--quick-start)
-[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20Lark%20%7C%20QQ%20%7C%20DingTalk-0ea5e9?style=flat-square)](#feishu--lark-open-platform-setup)
+[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20Lark%20%7C%20QQ%20%7C%20DingTalk%20%7C%20WeChat-0ea5e9?style=flat-square)](#feishu--lark-open-platform-setup)
 
 English | [简体中文](README.zh-CN.md)
 
@@ -21,8 +21,8 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Multi-Channel WebSocket / Stream Long Connection (No Public IP Needed)**: Connects directly to **Feishu / Lark** (`@larksuiteoapi/node-sdk`), **QQ Bot** (`@tencent-connect/qqbot-nodejs`), and **DingTalk** (`dingtalk-stream`) over persistent connections — no public webhook URL, reverse proxy, or tunneling required.
-- **QR-Code One-Click Onboarding**: Scan a QR code in the control panel with mobile Feishu/Lark, mobile QQ (`@tencent-connect/qqbot-connector`), or mobile DingTalk to bind a bot automatically without copying App ID / App Secret manually.
+- **Multi-Channel Persistent Connections (No Public IP Needed)**: Connects directly to **Feishu / Lark** (`@larksuiteoapi/node-sdk`), **QQ Bot** (`@tencent-connect/qqbot-nodejs`), **DingTalk** (`dingtalk-stream`), and **WeChat** (Tencent iLink `getupdates` long-polling) — no public webhook URL, reverse proxy, or tunneling required.
+- **QR-Code One-Click Onboarding**: Scan a QR code in the control panel with mobile Feishu/Lark, mobile QQ (`@tencent-connect/qqbot-connector`), mobile DingTalk, or mobile WeChat (`ilinkai.weixin.qq.com`) to bind a bot automatically without copying secrets manually.
 - **Feishu (CN) & Lark (Global)**: Switch seamlessly between `feishu` (China) and `lark` (International) domains from the sidecar panel.
 - **Private Chats & Group Routing**: Supports 1:1 direct messages (`p2p`) and group chats (`@bot` mention required by default, with an option to respond to all group messages).
 - **Optional Thread Isolation**: Enable Feishu Thread (`root_id`) mode to bind each discussion thread to its own Antigravity conversation.
@@ -37,11 +37,12 @@ English | [简体中文](README.zh-CN.md)
 
 ```text
 Feishu / Lark Client (DM / Group @bot / Thread)  ──┐
-QQ Client (C2C DM / Group @bot)                   ──┼─► Official WebSocket / Stream Connection (no public IP)
-DingTalk Client (DM / Group @bot)                 ──┘
+QQ Client (C2C DM / Group @bot)                   ──┼─► Official WS / Stream / iLink Long-Poll (no public IP)
+DingTalk Client (DM / Group @bot)                 ──┤
+WeChat Client (iLink 1:1 DM)                      ──┘
                                                     ▼
 Sidecar: sidecars/feishu-bridge/main.mjs
-   ├── Aux Pane Web UI (Feishu, QQ & DingTalk tabs, QR onboarding, live Antigravity model catalog, bindings, logs)
+   ├── Aux Pane Web UI (Feishu, QQ, DingTalk & WeChat tabs, QR onboarding, live Antigravity model catalog, bindings, logs)
    ├── Model Catalog: LanguageServerService/GetCascadeModelConfigData
    ├── New Conversation: ConversationService/CreateConversation (fallback: agentapi new-conversation)
    ├── Multi-Turn Follow-up: agentapi send-message --as-user <conversationId> <text>
@@ -107,6 +108,16 @@ Switch to the **钉钉机器人** tab inside the **Antigravity IM** panel:
 - **Option B — Manual Client ID & Client Secret**: Enter your enterprise app's **Client ID (AppKey)** and **Client Secret (AppSecret)** (with Robot capability and Stream mode enabled in the DingTalk Open Platform), then click **Test Credentials** or **Save & Reconnect**.
 
 Replies are delivered as Markdown via the incoming `sessionWebhook`, supporting both 1:1 chats (`p2p`) and group `@bot` mentions.
+
+---
+
+## WeChat Bot Setup
+
+Switch to the **微信机器人** tab inside the **Antigravity IM** panel:
+
+- **QR-Code Connect (Recommended)**: Click **Connect WeChat Bot via QR Code** (`扫码连接微信机器人`), scan with mobile WeChat, and tap confirm on your phone. The plugin saves your `botToken`, `botId`, `userId`, and regional `baseUrl` locally (`0600`), enables the WeChat channel, and starts Tencent iLink `getupdates` long-polling automatically.
+- **Optional Self-Only Allowlist**: Check **Only allow the scanning user** (`仅允许扫码本人访问`) before generating the QR code to automatically restrict access to your own `ilink_user_id`.
+- **Slash Commands & Replies**: Supports 1:1 WeChat direct messages, `context_token` correlation, chunked replies, and all slash commands (`/help`, `/new`, `/status`, `/sessions`, `/session`, `/model`, `/reset`).
 
 ---
 
@@ -178,8 +189,8 @@ Send these commands directly in a Feishu DM / `@bot` group message or a QQ DM / 
 
 All local configuration, chat bindings, and runtime hook tokens are stored locally under `$ANTIGRAVITY_APP_DATA_DIR/antigravity-im/` (defaults to `~/.gemini/antigravity/antigravity-im/`):
 
-- `config.json` (`0600`) — `feishu`, `qq`, and `dingtalk` credentials & settings (`appId`/`clientId`, secrets, allowlists, `defaultModel`, `defaultProjectId`, `turnTimeoutMs`).
-- `bindings.json` (`0600`) — Persistent mapping between chat keys (`feishu:<chatId>`, `feishu:<chatId>:thread:<rootId>`, `qq:c2c:<openid>`, `qq:group:<groupOpenid>`, `dingtalk:p2p:<cid>`, `dingtalk:group:<cid>`) and Antigravity `conversationId`.
+- `config.json` (`0600`) — `feishu`, `qq`, `dingtalk`, and `wechat` credentials & settings (`appId`/`clientId`/`botId`, secrets/tokens, allowlists, `defaultModel`, `defaultProjectId`, `turnTimeoutMs`).
+- `bindings.json` (`0600`) — Persistent mapping between chat keys (`feishu:<chatId>`, `feishu:<chatId>:thread:<rootId>`, `qq:c2c:<openid>`, `qq:group:<groupOpenid>`, `dingtalk:p2p:<cid>`, `dingtalk:group:<cid>`, `wechat:<userId>`) and Antigravity `conversationId`.
 - `runtime.json` (`0600`) — Ephemeral localhost hook server port and Bearer token used by `hooks/on-event.mjs`.
 
 ### Environment Variables
@@ -219,6 +230,8 @@ antigravity-im/
 │       ├── qq-qr.mjs                  # QQ Bot QR-code onboarding manager
 │       ├── dingtalk-channel.mjs       # DingTalk Stream client & sessionWebhook reply wrapper
 │       ├── dingtalk-qr.mjs            # DingTalk QR-code onboarding manager
+│       ├── wechat-channel.mjs         # WeChat iLink long-polling client & sendmessage wrapper
+│       ├── wechat-qr.mjs              # WeChat iLink QR-code onboarding manager
 │       ├── hook-server.mjs            # Local authenticated hook receiver
 │       ├── router.mjs                 # Multi-channel message queue, turn lifecycle & reply router
 │       ├── store.mjs                  # Chat-to-conversation binding store
@@ -239,7 +252,7 @@ npm test
 - **Message types**: Currently supports **text** (`text`) and **rich text** (`post`) messages; image, file, and audio attachments are not yet supported.
 - **Progress delivery**: Updates are pushed on `PostToolUse` and `Stop` events rather than token-by-token streaming.
 - **Permission prompts**: Background turns follow your local Antigravity permission policies; interactive approval prompts must be handled in the Antigravity desktop UI.
-- **More IM channels**: **Feishu / Lark**, **QQ Bot**, and **DingTalk** are supported today; additional platforms (e.g., WeCom, Slack, Telegram, Discord) are planned on the roadmap.
+- **More IM channels**: **Feishu / Lark**, **QQ Bot**, **DingTalk**, and **WeChat** are supported today; additional platforms (e.g., WeCom, Slack, Telegram, Discord) are planned on the roadmap.
 
 ---
 
