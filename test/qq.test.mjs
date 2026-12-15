@@ -339,3 +339,10 @@ test('router handles QQ slash commands and end-to-end prompt/Stop hook delivery'
     rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('createQqChannel default SDK resolves ProtocolTokenManager and rejects missing credentials', async () => {
+  const channel = createQqChannel();
+  await assert.rejects(() => channel.testConnection({ qq: { appId: '', appSecret: '' } }), /App ID/);
+  const res = await channel.start({ qq: { enabled: true, appId: '1021', appSecret: '' } });
+  assert.equal(res.state, 'error');
+});

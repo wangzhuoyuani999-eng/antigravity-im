@@ -1,5 +1,7 @@
 import * as qqSdk from '@tencent-connect/qqbot-nodejs';
+import { TokenManager as ProtocolTokenManager } from '@tencent-connect/qqbot-nodejs/protocol';
 
+const DEFAULT_SDK = { ...qqSdk, TokenManager: ProtocolTokenManager };
 const MAX_DEDUPE_IDS = 1000;
 
 function createSdkLogger(logger = console) {
@@ -18,7 +20,7 @@ function sanitizeInboundText(rawText) {
     .trim();
 }
 
-export function createQqChannel({ sdk = qqSdk, logger = console } = {}) {
+export function createQqChannel({ sdk = DEFAULT_SDK, logger = console } = {}) {
   let bot = null;
   let abortController = null;
   let activeRunPromise = null;
