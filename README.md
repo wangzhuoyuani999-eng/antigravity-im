@@ -1,85 +1,261 @@
+<div align="center">
+
+<img src="assets/logo.svg" alt="Antigravity IM Logo" width="84" />
+
 # Antigravity IM
 
-为 **Google Antigravity** 打造的飞书（Feishu / Lark）IM 桥接插件（MVP）。通过飞书官方 WebSocket 长连接收发消息，将私聊与群聊 `@机器人` 直接映射为本地 Antigravity 会话，支持多轮追问、执行进度卡片更新以及控制面板管理。
+Connect IM platforms to local **Google Antigravity** conversations — currently supporting **Feishu / Lark** and **QQ Bot** via WebSocket long connection and QR-code onboarding.
 
-## 架构概览
+[![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-10b981?style=flat-square)](package.json)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#installation--quick-start)
+[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20Lark%20%7C%20QQ-0ea5e9?style=flat-square)](#feishu--lark-open-platform-setup)
+
+English | [简体中文](README.zh-CN.md)
+
+[Features](#features) · [Architecture](#architecture) · [Feishu / Lark Setup](#feishu--lark-open-platform-setup) · [Installation](#installation--quick-start) · [Slash Commands](#slash-commands) · [Configuration](#configuration--data-storage)
+
+</div>
+
+---
+
+## Features
+
+- **Multi-Channel WebSocket Long Connection (No Public IP Needed)**: Connects directly to **Feishu / Lark** (`@larksuiteoapi/node-sdk`) and **QQ Bot** (`@tencent-connect/qqbot-nodejs`) over WebSocket — no public webhook URL, reverse proxy, or tunneling required.
+- **QR-Code One-Click Onboarding**: Scan a QR code in the control panel with mobile Feishu/Lark or mobile QQ (`@tencent-connect/qqbot-connector`) to bind a bot automatically without copying App ID / App Secret manually.
+- **Feishu (CN) & Lark (Global)**: Switch seamlessly between `feishu` (China) and `lark` (International) domains from the sidecar panel.
+- **Private Chats & Group Routing**: Supports 1:1 direct messages (`p2p`) and group chats (`@bot` mention required by default, with an option to respond to all group messages).
+- **Optional Thread Isolation**: Enable Feishu Thread (`root_id`) mode to bind each discussion thread to its own Antigravity conversation.
+- **Open ID Allowlist**: Restrict bot access to specific `allowOpenIds`, or leave empty to allow everyone in your workspace.
+- **Live Progress & Rich Cards**: Uses Antigravity `PostToolUse` and `Stop` lifecycle hooks (with Language Server & transcript polling fallback) to update Feishu Schema 2.0 interactive cards with active tool calls, status headers, and chunked Markdown replies (preserving fenced code blocks).
+- **Per-Chat Serialized Queue**: Queues concurrent follow-up prompts within the same chat/thread cleanly so multi-turn conversations stay in order.
+- **Built-in Aux Pane Control Panel**: Configure credentials, test connections, inspect runtime status, manage active chat-to-conversation bindings, and view recent event logs directly inside Antigravity.
+
+---
+
+## Architecture
 
 ```text
-飞书客户端 (私聊 / 群聊 @机器人)
-   │  WebSocket 长连接 (无需公网 IP)
-   ▼
+Feishu / Lark Client (DM / Group @bot / Thread)  ──┐
+QQ Client (C2C DM / Group @bot)                   ──┼─► Official WebSocket Long Connection (no public IP)
+                                                    ▼
 Sidecar: sidecars/feishu-bridge/main.mjs
-   ├── 控制台 Web UI (Aux Pane: 配置 App ID/Secret、白名单、绑定列表、日志)
-   ├── 创建会话: ConversationService/CreateConversation (fallback: agentapi new-conversation)
-   ├── 多轮续写: agentapi send-message --as-user <conversationId> <text>
-   └── 接收完成与进度:
-         ├── 主通道: hooks.json (PostToolUse / Stop) -> hooks/on-event.mjs -> 127.0.0.1/hook
-         └── 兜底轮询: ConversationService/GetConversation + transcript_full.jsonl
+   ├── Aux Pane Web UI (Feishu & QQ tabs, QR onboarding, live Antigravity model catalog, bindings, logs)
+   ├── Model Catalog: LanguageServerService/GetCascadeModelConfigData
+   ├── New Conversation: ConversationService/CreateConversation (fallback: agentapi new-conversation)
+   ├── Multi-Turn Follow-up: agentapi send-message --as-user <conversationId> <text>
+   └── Completion & Progress:
+         ├── Primary: hooks.json (PostToolUse / Stop) -> hooks/on-event.mjs -> 127.0.0.1/hook
+         └── Fallback Polling: ConversationService/GetConversation + transcript_full.jsonl
 ```
 
-## 飞书开放平台配置（MVP 前置）
+---
 
-1. 前往 [飞书开放平台](https://open.feishu.cn/app) 创建「企业自建应用」。
-2. 在 **应用能力 → 机器人** 中开启机器人能力。
-3. 在 **权限管理** 中开通以下租户权限：
-   - `im:message`（获取与发送单聊、群组消息）
-   - `im:message:send_as_bot`（以应用身份发消息）
-   - `im:message.p2p_msg:readonly`（接收单聊消息）
-   - `im:message.group_at_msg:readonly`（接收群聊中 `@机器人` 的消息）
-   - 如需在群聊中不 `@机器人` 也响应，可额外申请 `im:message.group_msg` 并在控制台取消勾选「群聊仅在 @机器人 时响应」。
-4. 在 **事件与回调 → 事件配置** 中：
-   - 订阅方式选择 **使用长连接接收事件（WebSocket）**
-   - 添加事件：`im.message.receive_v1`（接收消息 v2.0）
-5. 发布应用版本并等待企业管理员审批通过（或使用测试企业/自建测试版本）。
+## Prerequisites
 
-## 安装与启动
+- **Google Antigravity** installed locally
+- **Node.js `>= 22.0.0`**
+- A **Feishu** ([open.feishu.cn](https://open.feishu.cn/app)) or **Lark** ([open.larksuite.com](https://open.larksuite.com/app)) Open Platform account
 
-### 1. 安装依赖
+---
+
+## Feishu / Lark Open Platform Setup
+
+You can connect using **QR-Code One-Click Setup (Recommended)** directly inside the Antigravity IM panel, or manually create an app on the Feishu/Lark Open Platform.
+
+### Option A: QR-Code One-Click Setup (Recommended)
+
+1. Open the **Antigravity IM** panel inside Antigravity.
+2. In the **QR-Code One-Click Connect** card, click **Create & Connect Bot via QR Code** (`扫码创建并连接机器人`).
+3. Scan the generated QR code with the **Feishu / Lark** mobile app and confirm authorization.
+4. The plugin automatically registers your personal bot, saves `App ID` & `App Secret` locally (`0600`), enables the bot, and connects via WebSocket.
+
+### Option B: Manual App ID & App Secret Setup
+
+1. Go to the [Feishu Open Platform](https://open.feishu.cn/app) (or [Lark Open Platform](https://open.larksuite.com/app)) and create an **Enterprise Custom App**.
+2. Under **Add Features → Bot**, enable the **Bot** capability.
+3. Under **Permissions & Scopes**, enable the following tenant permissions:
+   - `im:message` — Obtain & send private and group messages
+   - `im:message:send_as_bot` — Send messages as the app
+   - `im:message.p2p_msg:readonly` — Receive private chat messages sent to the bot
+   - `im:message.group_at_msg:readonly` — Receive group chat messages mentioning `@bot`
+   - *(Optional)* `im:message.group_msg` — Required only if you uncheck **"Require @mention in group chats"** in the control panel
+4. Under **Events & Callbacks → Event Configuration**:
+   - Choose **Receive events through persistent connection (WebSocket)** as the subscription mode.
+   - Add the event: `im.message.receive_v1` (Message Received v2.0).
+5. Publish a version of the app and wait for admin approval (or use a test enterprise / self-review build).
+
+---
+
+## QQ Bot Setup
+
+Switch to the **QQ 机器人** tab inside the **Antigravity IM** panel:
+
+- **Option A — QR-Code Connect (Recommended)**: Click **Connect QQ Bot via QR Code** (`扫码连接 QQ 机器人`), scan with mobile QQ, and authorize. The plugin saves `App ID` & `App Secret` locally (`0600`), enables the QQ channel, and connects to the QQ Open Platform WebSocket gateway automatically.
+- **Option B — Manual App ID & App Secret**: Enter your bot's **App ID** and **App Secret** from the QQ Open Platform, optionally enable native Markdown if your bot has the permission, and click **Test Credentials** or **Save & Reconnect**.
+
+Both private chats (`C2C`) and group `@bot` messages are supported, along with all slash commands (`/help`, `/new`, `/status`, `/sessions`, `/session`, `/model`, `/reset`).
+
+---
+
+## Installation & Quick Start
+
+### 1. Clone and install dependencies
 
 ```sh
+git clone https://github.com/wangzhuoyuani999-eng/antigravity-im.git
+cd antigravity-im
 npm install
 ```
 
-### 2. 安装到 Antigravity 插件目录
+### 2. Install into Antigravity's plugin directory
 
-将本仓库链接到 `~/.gemini/config/plugins/antigravity-im`（Windows 下自动使用 Junction，macOS/Linux 使用软链接）：
+Link this repository to `~/.gemini/config/plugins/antigravity-im` (automatically uses a directory Junction on Windows and a symlink on macOS/Linux):
 
 ```sh
 npm run install:plugin
 ```
 
-> 如需卸载链接：`npm run uninstall:plugin`
+Additional installer options:
 
-安装后在 Antigravity 中启用 **Antigravity IM** 插件并打开其 Aux Pane 面板，填入飞书 `App ID` 与 `App Secret`，点击 **测试凭证** 或 **保存并重连** 即可。
+```sh
+# Copy files instead of symlinking
+node scripts/install-plugin.mjs --copy
 
-### 3. 独立调试模式（脱离宿主运行 UI 与长连接）
+# Overwrite an existing non-symlink directory
+node scripts/install-plugin.mjs --force
+
+# Uninstall the plugin link
+npm run uninstall:plugin
+```
+
+### 3. Configure and connect
+
+1. Open **Antigravity**, ensure **Antigravity IM (Feishu)** is enabled in Customizations, and open the **Antigravity IM** side panel.
+2. Enter your Feishu/Lark **App ID** and **App Secret**, select the platform domain (`feishu` or `lark`), and toggle **Enable Feishu Long Connection Bot**.
+3. Click **Test Credentials** (`测试凭证`) or **Save & Reconnect** (`保存并重连`).
+
+### 4. Standalone development mode
+
+Run the bridge UI and WebSocket client independently outside Antigravity for local debugging:
 
 ```sh
 npm run dev
-# 默认监听 http://127.0.0.1:3849
+# Listens on http://127.0.0.1:3849 by default (override with PORT)
 ```
 
-## 支持的斜杠命令
+---
 
-| 命令 | 说明 |
+## Slash Commands
+
+Send these commands directly in a Feishu DM / `@bot` group message or a QQ DM / `@bot` group message:
+
+| Command | Description |
 | --- | --- |
-| `/help` | 显示命令帮助 |
-| `/new [标题]` | 开启并绑定全新的 Antigravity 会话 |
-| `/status` | 查看飞书连接、Language Server 状态与当前绑定会话 |
-| `/sessions` | 列出最近 Antigravity 会话（按序号） |
-| `/session <序号或ID>` | 切换当前飞书聊天绑定的会话 |
-| `/model [模型名]` | 查看或切换当前聊天的模型（如 `flash`、`pro`、`flash_lite`） |
-| `/reset` | 解除当前聊天与会话的绑定 |
+| `/help` | Show available slash commands and current model |
+| `/new [title]` | Create and bind a brand-new Antigravity conversation |
+| `/status` | Check Feishu / QQ WebSocket status, Language Server connection, and current binding |
+| `/sessions` | List recent Antigravity conversations (numbered) |
+| `/session <index\|id>` | Switch the current chat to an existing Antigravity conversation |
+| `/model [index\|id\|default]` | List live Antigravity models or switch the model for the current chat |
+| `/reset` | Unbind the current chat from its Antigravity conversation |
 
-## 运行测试
+---
+
+## Configuration & Data Storage
+
+All local configuration, chat bindings, and runtime hook tokens are stored locally under `$ANTIGRAVITY_APP_DATA_DIR/antigravity-im/` (defaults to `~/.gemini/antigravity/antigravity-im/`):
+
+- `config.json` (`0600`) — `feishu` credentials & settings (`appId`, `appSecret`, `domain`, `allowOpenIds`, `groupRequireMention`, `threadMode`, `defaultModel`, `defaultProjectId`, `turnTimeoutMs`) and `qq` credentials & settings (`appId`, `appSecret`, `allowOpenIds`, `markdownSupport`, `defaultModel`, `defaultProjectId`, `turnTimeoutMs`).
+- `bindings.json` (`0600`) — Persistent mapping between chat keys (`feishu:<chatId>`, `feishu:<chatId>:thread:<rootId>`, `qq:c2c:<openid>`, `qq:group:<groupOpenid>`) and Antigravity `conversationId`.
+- `runtime.json` (`0600`) — Ephemeral localhost hook server port and Bearer token used by `hooks/on-event.mjs`.
+
+### Environment Variables
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `ANTIGRAVITY_IM_DATA_DIR` | Override plugin data directory | `~/.gemini/antigravity/antigravity-im` |
+| `ANTIGRAVITY_APP_DATA_DIR` | Override Antigravity app data root | `~/.gemini/antigravity` |
+| `ANTIGRAVITY_GEMINI_DIR` | Override `.gemini` root used by `install-plugin.mjs` | `~/.gemini` |
+| `PORT` | Port for standalone dev HTTP server | `3849` |
+
+---
+
+## Project Structure & Testing
+
+```text
+antigravity-im/
+├── plugin.json                        # Antigravity plugin manifest
+├── hooks.json                         # PostToolUse / Stop lifecycle hook registration
+├── assets/logo.svg                    # Plugin icon
+├── hooks/on-event.mjs                 # Hook forwarder to local sidecar hook server
+├── scripts/
+│   ├── install-plugin.mjs             # Cross-platform plugin linker / installer
+│   └── fix-win-wrappers.mjs           # Windows non-ASCII wrapper & shortcut repair script
+├── sidecars/feishu-bridge/
+│   ├── sidecar.json                   # Aux Pane sidecar configuration
+│   ├── main.mjs                       # Sidecar entry & HTTP/API server
+│   ├── index.html, app.js, styles.css # Multi-channel control panel UI
+│   └── lib/
+│       ├── agy-client.mjs             # ConversationService, GetCascadeModelConfigData & agentapi client
+│       ├── commands.mjs               # Slash command handler
+│       ├── config.mjs                 # Multi-channel config persistence & secret masking
+│       ├── feishu-channel.mjs         # Feishu/Lark SDK client & WSClient wrapper
+│       ├── feishu-format.mjs          # Message parser, Markdown chunker & Card 2.0 builder
+│       ├── feishu-qr.mjs              # Feishu/Lark QR-code device onboarding manager
+│       ├── qq-channel.mjs             # QQ Bot SDK client & WebSocket gateway wrapper
+│       ├── qq-qr.mjs                  # QQ Bot QR-code onboarding manager
+│       ├── hook-server.mjs            # Local authenticated hook receiver
+│       ├── router.mjs                 # Multi-channel message queue, turn lifecycle & reply router
+│       ├── store.mjs                  # Chat-to-conversation binding store
+│       └── transcript.mjs             # Transcript JSONL reply extractor
+└── test/                              # Unit & end-to-end integration tests
+```
+
+Run the test suite:
 
 ```sh
 npm test
 ```
 
-## 当前 MVP 限制与说明
+---
 
-- 消息类型目前支持 **文本 (`text`)** 与 **富文本 (`post`)**，图片/文件上传与语音暂未接入。
-- 回复通过工具调用阶段刷新（`PostToolUse`）+ 结束更新（`Stop`）呈现，非逐 Token 流式输出。
-- 后台会话受 Antigravity 本地权限策略约束，建议在已配置好权限的工作区中使用；如需交互审批，请回到桌面端处理。
-- 配置文件与会话绑定保存在 `$ANTIGRAVITY_APP_DATA_DIR/antigravity-im/`（默认 `~/.gemini/antigravity/antigravity-im/`），密钥仅保存在本地 `0600` 权限文件中。
+## Current Limitations & Roadmap
+
+- **Message types**: Currently supports **text** (`text`) and **rich text** (`post`) messages; image, file, and audio attachments are not yet supported.
+- **Progress delivery**: Updates are pushed on `PostToolUse` and `Stop` events rather than token-by-token streaming.
+- **Permission prompts**: Background turns follow your local Antigravity permission policies; interactive approval prompts must be handled in the Antigravity desktop UI.
+- **More IM channels**: **Feishu / Lark** and **QQ Bot** are supported today; additional platforms (e.g., DingTalk, WeCom, Slack, Telegram, Discord) are planned on the roadmap.
+
+---
+
+## Windows Troubleshooting (Non-ASCII Username Path)
+
+If your Windows user directory contains non-ASCII characters (for example `C:\Users\王卓圆`) and Antigravity plugins fail with:
+
+```text
+sidecar process failed: exit status 1
+'ECTRON_RUN_AS_NODE' is not recognized as an internal or external command
+```
+
+Antigravity writes `%APPDATA%\Antigravity\bin\agy-node.cmd` and `%USERPROFILE%\.gemini\antigravity\bin\agentapi.bat` as UTF-8 with LF (`\n`) line endings containing the raw `C:\Users\<name>\...` path, which `cmd.exe` mis-parses under non-UTF-8 code pages (such as CP936).
+
+Run the included repair script to rewrite both wrappers using pure ASCII (`%LOCALAPPDATA%`) + CRLF:
+
+```sh
+npm run fix:win-wrappers
+```
+
+To also prevent Antigravity from regenerating broken wrappers on restart or after updates, create an ASCII directory junction and update your Desktop / Start Menu shortcuts in one step:
+
+```sh
+npm run fix:win-wrappers -- --junction C:\workspace\app\antigravity
+```
+
+Then restart Antigravity from the updated shortcut.
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

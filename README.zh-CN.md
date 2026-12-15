@@ -1,0 +1,261 @@
+<div align="center">
+
+<img src="assets/logo.svg" alt="Antigravity IM Logo" width="84" />
+
+# Antigravity IM
+
+为 **Google Antigravity** 打造的 IM 桥接插件 —— 目前已支持通过 **飞书 / Lark** 与 **QQ 机器人** 官方 WebSocket 长连接及扫码授权收发消息。
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-10b981?style=flat-square)](package.json)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#安装与快速开始)
+[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20Lark%20%7C%20QQ-0ea5e9?style=flat-square)](#飞书--lark-开放平台配置)
+
+[English](README.md) | 简体中文
+
+[核心特性](#核心特性) · [架构概览](#架构概览) · [飞书配置](#飞书--lark-开放平台配置) · [安装与启动](#安装与快速开始) · [斜杠命令](#斜杠命令) · [配置与存储](#配置与数据存储)
+
+</div>
+
+---
+
+## 核心特性
+
+- **多平台 WebSocket 长连接（无需公网 IP）**：原生支持 **飞书 / Lark**（`@larksuiteoapi/node-sdk`）与 **QQ 机器人**（`@tencent-connect/qqbot-nodejs`）WebSocket 长连接，无需公网域名、内网穿透或 Webhook 回调地址。
+- **扫码一键连接**：支持直接在控制面板使用手机飞书/Lark 或手机 QQ（`@tencent-connect/qqbot-connector`）扫码授权，自动保存凭证并上线，免去手动复制 `App ID` / `App Secret`。
+- **支持飞书国内版与 Lark 国际版**：可在控制面板中一键切换 `feishu`（飞书）与 `lark`（Lark）平台区域。
+- **私聊与群聊智能路由**：支持单聊直接对话与群聊 `@机器人` 触发（默认仅在 `@机器人` 时响应，也可关闭限制响应全群消息）。
+- **可选话题（Thread）隔离**：开启飞书 Thread 模式后，按话题 `root_id` 自动隔离并绑定独立的 Antigravity 会话。
+- **Open ID 白名单访问控制**：支持配置 `allowOpenIds` 白名单限制访问成员；留空则允许所有可触达机器人的用户使用。
+- **实时进度卡片与 Markdown 分片**：结合 Antigravity `PostToolUse` / `Stop` 生命周期 Hook（以及 Language Server + Transcript 轮询兜底），通过飞书 Schema 2.0 互动卡片实时展示工具调用进度与最终回复，并自动对超长 Markdown 进行代码块闭合分片。
+- **按聊天串行排队**：同一聊天/话题内的连续追问会自动排队依次执行，保证多轮上下文顺序不乱。
+- **内置 Aux Pane 控制面板**：直接在 Antigravity 侧边栏中完成凭证填写、连通性测试、运行环境查看、会话绑定管理与事件日志排查。
+
+---
+
+## 架构概览
+
+```text
+飞书 / Lark 客户端 (私聊 / 群聊 @机器人 / 话题) ──┐
+QQ 客户端 (C2C 单聊 / 群聊 @机器人)              ──┼─► 官方 WebSocket 长连接 (无需公网 IP)
+                                                  ▼
+Sidecar: sidecars/feishu-bridge/main.mjs
+   ├── 控制台 Web UI (飞书 / QQ 标签页、扫码绑定、实时 Antigravity 模型列表、会话绑定、日志)
+   ├── 模型目录: LanguageServerService/GetCascadeModelConfigData
+   ├── 创建会话: ConversationService/CreateConversation (回退: agentapi new-conversation)
+   ├── 多轮续写: agentapi send-message --as-user <conversationId> <text>
+   └── 完成与进度通知:
+         ├── 主通道: hooks.json (PostToolUse / Stop) -> hooks/on-event.mjs -> 127.0.0.1/hook
+         └── 兜底轮询: ConversationService/GetConversation + transcript_full.jsonl
+```
+
+---
+
+## 环境要求
+
+- 本地已安装 **Google Antigravity**
+- **Node.js `>= 22.0.0`**
+- 拥有 **飞书开放平台**（[open.feishu.cn](https://open.feishu.cn/app)）或 **Lark 开放平台**（[open.larksuite.com](https://open.larksuite.com/app)）账号
+
+---
+
+## 飞书 / Lark 开放平台配置
+
+你可以在 Antigravity IM 控制面板中使用 **扫码一键连接（推荐）**，也可以手动前往飞书 / Lark 开放平台创建企业自建应用。
+
+### 方式一：扫码一键连接（推荐）
+
+1. 在 Antigravity 中打开 **Antigravity IM** 控制面板。
+2. 在 **「扫码一键连接（推荐）」** 卡片中点击 **「扫码创建并连接机器人」**（可选勾选「仅允许扫码本人访问」自动加入白名单）。
+3. 使用 **飞书 / Lark** 手机端扫码并确认授权。
+4. 插件会自动完成个人机器人创建、凭证本地加密保存（`0600` 权限）、启用机器人并建立 WebSocket 长连接，无需手动复制 `App ID` 和 `App Secret`。
+
+### 方式二：手动配置 App ID 与 App Secret
+
+1. 前往 [飞书开放平台](https://open.feishu.cn/app)（或 [Lark 开放平台](https://open.larksuite.com/app)）创建 **「企业自建应用」**。
+2. 在 **应用能力 → 机器人** 中开启 **机器人** 能力。
+3. 在 **权限管理** 中开通以下租户权限：
+   - `im:message`（获取与发送单聊、群组消息）
+   - `im:message:send_as_bot`（以应用身份发消息）
+   - `im:message.p2p_msg:readonly`（接收单聊消息）
+   - `im:message.group_at_msg:readonly`（接收群聊中 `@机器人` 的消息）
+   - *（可选）* `im:message.group_msg` — 仅当你在控制面板取消勾选「群聊仅在 @机器人 时响应」时需要申请
+4. 在 **事件与回调 → 事件配置** 中：
+   - 订阅方式选择 **使用长连接接收事件（WebSocket）**。
+   - 添加事件：`im.message.receive_v1`（接收消息 v2.0）。
+5. 发布应用版本并等待企业管理员审批通过（或使用测试企业 / 自建测试版本）。
+
+---
+
+## QQ 机器人配置
+
+在 **Antigravity IM** 控制面板切换到 **「QQ 机器人」** 标签页：
+
+- **方式一：扫码一键连接（推荐）**：点击 **「扫码连接 QQ 机器人」**（可选勾选「仅允许扫码本人访问」自动加入白名单），使用手机 QQ 扫码确认授权后，插件会自动保存 `App ID` 与 `App Secret`（`0600` 权限）、启用 QQ 通道并建立 WebSocket 长连接。
+- **方式二：手动配置 App ID 与 App Secret**：填入 QQ 开放平台机器人的 `App ID` 与 `App Secret`（如机器人已开通原生 Markdown 权限可按需勾选），点击 **测试凭证** 或 **保存并重连**。
+
+支持 QQ 单聊（`C2C`）与群聊 `@机器人` 消息，同样支持全部斜杠命令（`/help`、`/new`、`/status`、`/sessions`、`/session`、`/model`、`/reset`）。
+
+---
+
+## 安装与快速开始
+
+### 1. 克隆仓库并安装依赖
+
+```sh
+git clone https://github.com/wangzhuoyuani999-eng/antigravity-im.git
+cd antigravity-im
+npm install
+```
+
+### 2. 安装到 Antigravity 插件目录
+
+将本仓库链接到 `~/.gemini/config/plugins/antigravity-im`（Windows 下自动创建目录 Junction，macOS / Linux 下创建软链接）：
+
+```sh
+npm run install:plugin
+```
+
+其他安装命令选项：
+
+```sh
+# 使用文件复制模式代替符号链接
+node scripts/install-plugin.mjs --copy
+
+# 强制覆盖已存在的非链接目录
+node scripts/install-plugin.mjs --force
+
+# 卸载插件链接
+npm run uninstall:plugin
+```
+
+### 3. 配置凭证并启动连接
+
+1. 打开 **Antigravity**，在 Customizations 中确认已启用 **Antigravity IM (Feishu)**，并打开 **Antigravity IM** 侧边控制面板。
+2. 填入飞书 / Lark 应用的 **App ID** 与 **App Secret**，选择平台区域，并勾选 **启用飞书长连接机器人**。
+3. 点击 **测试凭证** 或 **保存并重连** 即可上线。
+
+### 4. 独立调试模式（脱离宿主运行）
+
+可在不启动 Antigravity 宿主的情况下单独运行控制面板与 WebSocket 桥接进程：
+
+```sh
+npm run dev
+# 默认监听 http://127.0.0.1:3849（可通过 PORT 环境变量修改）
+```
+
+---
+
+## 斜杠命令
+
+在飞书单聊 / 群聊 `@机器人` 或 QQ 单聊 / 群聊 `@机器人` 中直接发送以下命令：
+
+| 命令 | 说明 |
+| --- | --- |
+| `/help` | 显示可用命令帮助及当前模型 |
+| `/new [标题]` | 开启并绑定全新的 Antigravity 会话 |
+| `/status` | 查看飞书 / QQ 连接状态、Language Server 状态与当前绑定会话 |
+| `/sessions` | 列出最近的 Antigravity 会话（按序号编号） |
+| `/session <序号或ID>` | 切换当前聊天绑定的 Antigravity 会话 |
+| `/model [序号\|模型ID\|default]` | 列出可用 Antigravity 模型或切换当前聊天模型 |
+| `/reset` | 解除当前聊天与 Antigravity 会话的绑定 |
+
+---
+
+## 配置与数据存储
+
+插件的所有本地配置、会话绑定和运行时密钥均保存在 `$ANTIGRAVITY_APP_DATA_DIR/antigravity-im/` 目录下（默认 `~/.gemini/antigravity/antigravity-im/`）：
+
+- `config.json`（`0600` 权限）— `feishu` 配置段（`appId`、`appSecret`、`domain`、`allowOpenIds`、`groupRequireMention`、`threadMode`、`defaultModel`、`defaultProjectId`、`turnTimeoutMs`）与 `qq` 配置段（`appId`、`appSecret`、`allowOpenIds`、`markdownSupport`、`defaultModel`、`defaultProjectId`、`turnTimeoutMs`）。
+- `bindings.json`（`0600` 权限）— 聊天键（`feishu:<chatId>`、`feishu:<chatId>:thread:<rootId>`、`qq:c2c:<openid>`、`qq:group:<groupOpenid>`）与 Antigravity `conversationId` 的持久化映射。
+- `runtime.json`（`0600` 权限）— 本地 Hook 接收服务的随机端口与 Bearer 鉴权令牌，供 `hooks/on-event.mjs` 转发事件使用。
+
+### 支持的环境变量
+
+| 变量名 | 说明 | 默认值 |
+| --- | --- | --- |
+| `ANTIGRAVITY_IM_DATA_DIR` | 自定义插件数据存储目录 | `~/.gemini/antigravity/antigravity-im` |
+| `ANTIGRAVITY_APP_DATA_DIR` | 自定义 Antigravity 数据根目录 | `~/.gemini/antigravity` |
+| `ANTIGRAVITY_GEMINI_DIR` | 覆盖 `install-plugin.mjs` 使用的 `.gemini` 目录 | `~/.gemini` |
+| `PORT` | 独立调试模式 HTTP 服务端口 | `3849` |
+
+---
+
+## 项目结构与测试
+
+```text
+antigravity-im/
+├── plugin.json                        # Antigravity 插件清单
+├── hooks.json                         # PostToolUse / Stop 生命周期 Hook 配置
+├── assets/logo.svg                    # 插件图标
+├── hooks/on-event.mjs                 # Hook 事件转发脚本
+├── scripts/
+│   ├── install-plugin.mjs             # 跨平台插件安装 / 卸载脚本
+│   └── fix-win-wrappers.mjs           # Windows 中文路径包装脚本与快捷方式修复工具
+├── sidecars/feishu-bridge/
+│   ├── sidecar.json                   # Aux Pane Sidecar 配置
+│   ├── main.mjs                       # Sidecar 入口与 HTTP/API 服务
+│   ├── index.html, app.js, styles.css # 多通道控制台前端界面
+│   └── lib/
+│       ├── agy-client.mjs             # ConversationService、模型目录与 agentapi 客户端
+│       ├── commands.mjs               # 斜杠命令处理器
+│       ├── config.mjs                 # 多通道配置读写与密钥脱敏
+│       ├── feishu-channel.mjs         # 飞书 SDK 客户端与长连接封装
+│       ├── feishu-format.mjs          # 消息解析、Markdown 分片与 Card 2.0 构建
+│       ├── feishu-qr.mjs              # 飞书 / Lark 扫码一键注册管理器
+│       ├── qq-channel.mjs             # QQ 机器人 SDK 客户端与 WebSocket 封装
+│       ├── qq-qr.mjs                  # QQ 机器人扫码连接管理器
+│       ├── hook-server.mjs            # 本地鉴权 Hook 接收服务
+│       ├── router.mjs                 # 多通道消息队列、任务生命周期与回复路由
+│       ├── store.mjs                  # 会话绑定持久化存储
+│       └── transcript.mjs             # Transcript JSONL 助手回复提取器
+└── test/                              # 单元测试与端到端集成测试
+```
+
+运行测试套件：
+
+```sh
+npm test
+```
+
+---
+
+## 当前限制与后续规划
+
+- **消息类型**：当前支持 **文本 (`text`)** 与 **富文本 (`post`)** 消息；图片、文件、语音等附件暂未接入。
+- **进度展示**：通过 `PostToolUse` 与 `Stop` 事件更新卡片进度，并非逐 Token 流式输出。
+- **权限审批**：后台会话遵循本地 Antigravity 权限策略；如触发需要人工确认的交互审批，需回到桌面端处理。
+- **多平台扩展**：目前已支持 **飞书 / Lark** 与 **QQ 机器人**；后续计划扩展钉钉、企业微信、Slack、Telegram、Discord 等更多 IM 平台。
+
+---
+
+## Windows 故障排查（中文/非 ASCII 用户名路径）
+
+如果你的 Windows 用户目录包含中文或非 ASCII 字符（例如 `C:\Users\王卓圆`），Antigravity 所有依赖 Node Sidecar 的插件可能会报错：
+
+```text
+sidecar process failed: exit status 1
+'ECTRON_RUN_AS_NODE' is not recognized as an internal or external command
+```
+
+这是因为 Antigravity 生成 `%APPDATA%\Antigravity\bin\agy-node.cmd` 与 `%USERPROFILE%\.gemini\antigravity\bin\agentapi.bat` 时使用了 UTF-8 编码 + LF（`\n`）换行符并写入了包含中文用户名的绝对路径，导致 Windows `cmd.exe`（如 CP936）按字节行解析错位。
+
+运行仓库自带的修复脚本，将两个包装脚本重写为纯 ASCII（`%LOCALAPPDATA%`）+ CRLF 格式：
+
+```sh
+npm run fix:win-wrappers
+```
+
+如需彻底防止 Antigravity 每次启动或自动更新后重新覆盖生成带中文路径的脚本，可一键创建纯 ASCII 目录 Junction 并更新桌面与开始菜单快捷方式：
+
+```sh
+npm run fix:win-wrappers -- --junction C:\workspace\app\antigravity
+```
+
+完成后从更新后的快捷方式重启 Antigravity 即可恢复所有插件。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
