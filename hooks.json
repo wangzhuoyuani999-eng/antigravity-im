@@ -1,0 +1,23 @@
+{
+  "antigravity-im-feishu": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/on-event.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node hooks/on-event.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

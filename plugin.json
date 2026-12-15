@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-im",
+  "displayName": "Antigravity IM (Feishu)",
+  "version": "0.1.0",
+  "description": "Connect Feishu (Lark) bots to local Antigravity conversations via WebSocket long connection.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Antigravity IM sidecar panel to configure Feishu",
+    "Check the Feishu IM bridge connection status",
+    "List active Feishu to Antigravity conversation bindings"
+  ]
+}
