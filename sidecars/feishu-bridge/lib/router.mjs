@@ -7,11 +7,21 @@ import {
   resolveTranscriptPaths,
 } from './transcript.mjs';
 
-function makeTitleFromPrompt(text) {
+function makeTitleFromPrompt(text, prefix = 'Feishu') {
   const singleLine = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!singleLine) return 'Feishu Chat';
+  if (!singleLine) return `${prefix} Chat`;
   const snippet = singleLine.length > 36 ? `${singleLine.slice(0, 36)}...` : singleLine;
-  return `Feishu: ${snippet}`;
+  return `${prefix}: ${snippet}`;
+}
+
+function cardToPlainText(card) {
+  if (!card || typeof card !== 'object') return '';
+  const title = String(card?.header?.title?.content || '').trim();
+  const body = (Array.isArray(card?.body?.elements) ? card.body.elements : [])
+    .map((el) => String(el?.content || '').replace(/<\/?font[^>]*>/g, '').trim())
+    .filter(Boolean)
+    .join('\n\n');
+  return [title ? `【${title}】` : '', body].filter(Boolean).join('\n');
 }
 
 export function createRouter({
@@ -19,6 +29,8 @@ export function createRouter({
   store,
   agyClient,
   feishuChannel,
+  qqChannel = null,
+  getModelCatalog = async () => ({ models: [], defaultModelId: '' }),
   appDataDir = '',
   pollIntervalMs = 2500,
   progressThrottleMs = 1500,
@@ -30,6 +42,7 @@ export function createRouter({
   const inFlightCounts = new Map();
   const activeTurns = new Map(); // conversationId -> turn state
   const sessionCache = new Map(); // chatKey -> string[]
+  const modelCache = new Map(); // chatKey -> string[]
   const logs = [];
 
   function addLog(level, message, extra = {}) {
@@ -80,18 +93,52 @@ export function createRouter({
       });
 
       if (!reply?.content) {
-        await feishuChannel.patchCard(
-          turn.cardMessageId,
-          buildStatusCard({
-            title: 'Antigravity 已完成',
-            status: 'info',
-            body: '任务已结束，但未能从本地 transcript 中读取到助手文本回复。',
-            footer: `会话: ${turn.conversationId}`,
-          })
-        );
+        if (turn.platform === 'qq') {
+          await qqChannel?.replyText?.(
+            turn.replyTarget,
+            '任务已结束，但未能从本地 transcript 中读取到助手文本回复。'
+          );
+        } else {
+          await feishuChannel.patchCard(
+            turn.cardMessageId,
+            buildStatusCard({
+              title: 'Antigravity 已完成',
+              status: 'info',
+              body: '任务已结束，但未能从本地 transcript 中读取到助手文本回复。',
+              footer: `会话: ${turn.conversationId}`,
+            })
+          );
+        }
         addLog('warn', 'Turn finished with empty transcript reply', {
           chatKey: turn.chatKey,
           conversationId: turn.conversationId,
+        });
+        turn.resolve();
+        return;
+      }
+
+      if (turn.platform === 'qq') {
+        const chunks = chunkMarkdown(reply.content, 1500);
+        for (let i = 0; i < chunks.length; i++) {
+          const textChunk =
+            chunks.length > 1 ? `[${i + 1}/${chunks.length}]\n${chunks[i]}` : chunks[i];
+          try {
+            await qqChannel.replyText(turn.replyTarget, textChunk);
+          } catch (err) {
+            if (i > 0 && turn.replyTarget?.scope && turn.replyTarget?.targetId) {
+              await qqChannel.replyText(
+                { scope: turn.replyTarget.scope, targetId: turn.replyTarget.targetId },
+                textChunk
+              );
+            } else {
+              throw err;
+            }
+          }
+        }
+        addLog('info', 'Delivered reply to QQ', {
+          chatKey: turn.chatKey,
+          conversationId: turn.conversationId,
+          chunks: chunks.length,
         });
         turn.resolve();
         return;
@@ -138,14 +185,21 @@ export function createRouter({
         conversationId: turn.conversationId,
       });
       try {
-        await feishuChannel.patchCard(
-          turn.cardMessageId,
-          buildStatusCard({
-            title: '回复发送失败',
-            status: 'error',
-            body: err instanceof Error ? err.message : String(err),
-          })
-        );
+        if (turn.platform === 'qq') {
+          await qqChannel?.replyText?.(
+            turn.replyTarget,
+            `回复发送失败: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } else {
+          await feishuChannel.patchCard(
+            turn.cardMessageId,
+            buildStatusCard({
+              title: '回复发送失败',
+              status: 'error',
+              body: err instanceof Error ? err.message : String(err),
+            })
+          );
+        }
       } catch {
         // Ignore secondary patch errors
       }
@@ -162,15 +216,19 @@ export function createRouter({
     activeTurns.delete(turn.conversationId);
 
     try {
-      await feishuChannel.patchCard(
-        turn.cardMessageId,
-        buildStatusCard({
-          title: 'Antigravity 处理失败',
-          status: 'error',
-          body: errorMessage,
-          footer: turn.conversationId ? `会话: ${turn.conversationId}` : '',
-        })
-      );
+      if (turn.platform === 'qq') {
+        await qqChannel?.replyText?.(turn.replyTarget, `❌ Antigravity 处理失败: ${errorMessage}`);
+      } else {
+        await feishuChannel.patchCard(
+          turn.cardMessageId,
+          buildStatusCard({
+            title: 'Antigravity 处理失败',
+            status: 'error',
+            body: errorMessage,
+            footer: turn.conversationId ? `会话: ${turn.conversationId}` : '',
+          })
+        );
+      }
     } catch {
       // Ignore patch failure
     }
@@ -181,7 +239,11 @@ export function createRouter({
     const config = getConfig();
     const feishuCfg = config?.feishu || {};
     const binding = store.get(chatKey);
-    const model = binding?.model || feishuCfg.defaultModel || 'flash';
+    const catalogDefault =
+      !binding?.model && !feishuCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || feishuCfg.defaultModel || catalogDefault || 'flash';
 
     let cardMessageId = '';
     try {
@@ -246,6 +308,7 @@ export function createRouter({
 
     await new Promise((resolve) => {
       const turn = {
+        platform: 'feishu',
         chatKey,
         chatId: evt.chatId,
         conversationId,
@@ -305,6 +368,9 @@ export function createRouter({
       const toolName = String(payload?.toolCall?.name || '').trim();
       if (toolName) {
         turn.tools.push(toolName);
+      }
+      if (turn.platform === 'qq') {
+        return;
       }
       const now = Date.now();
       if (now - turn.lastProgressAt >= progressThrottleMs) {
@@ -388,6 +454,8 @@ export function createRouter({
       config,
       feishuStatus: status,
       sessionCache,
+      getModelCatalog,
+      modelCache,
     });
 
     if (cmdResult.handled) {
@@ -430,8 +498,205 @@ export function createRouter({
     await nextTask;
   }
 
+  async function executeQqTurn({ chatKey, evt, text }) {
+    if (!qqChannel) return;
+    const config = getConfig();
+    const qqCfg = config?.qq || {};
+    const binding = store.get(chatKey);
+    const catalogDefault =
+      !binding?.model && !qqCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || qqCfg.defaultModel || catalogDefault || 'flash';
+
+    try {
+      await qqChannel.replyText(evt.replyTarget, '⏳ Antigravity 思考中...');
+    } catch {
+      // Best-effort ack
+    }
+
+    let conversationId = binding?.conversationId || '';
+    let baselineStepIndex = -1;
+
+    try {
+      if (conversationId) {
+        const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+        baselineStepIndex = readLatestStepIndex(paths);
+        await agyClient.sendUserMessage({
+          conversationId,
+          content: text,
+          model,
+        });
+      } else {
+        const created = await agyClient.createConversation({
+          prompt: text,
+          title: makeTitleFromPrompt(text, 'QQ'),
+          model,
+          projectId: qqCfg.defaultProjectId || '',
+          tags: ['antigravity-im', 'qq'],
+        });
+        conversationId = created.conversationId;
+        store.set(chatKey, {
+          conversationId,
+          title: makeTitleFromPrompt(text, 'QQ'),
+          model,
+          messageCount: 0,
+        });
+      }
+    } catch (err) {
+      addLog('error', `Failed to dispatch QQ message to Antigravity: ${err?.message || err}`, {
+        chatKey,
+        conversationId,
+      });
+      try {
+        await qqChannel.replyText(
+          evt.replyTarget,
+          `发送给 Antigravity 失败: ${err instanceof Error ? err.message : String(err)}`
+        );
+      } catch {
+        // Ignore error reply failure
+      }
+      return;
+    }
+
+    addLog('info', 'Dispatched QQ prompt to Antigravity', { chatKey, conversationId });
+
+    await new Promise((resolve) => {
+      const turn = {
+        platform: 'qq',
+        chatKey,
+        chatId: evt.chatId,
+        replyTarget: evt.replyTarget,
+        conversationId,
+        cardMessageId: '',
+        baselineStepIndex,
+        tools: [],
+        lastProgressAt: 0,
+        settled: false,
+        resolve,
+        pollTimer: null,
+        timeoutTimer: null,
+      };
+
+      activeTurns.set(conversationId, turn);
+
+      const timeoutMs = Number(qqCfg.turnTimeoutMs) || 600000;
+      turn.timeoutTimer = setTimeout(() => {
+        void failTurn(turn, `等待 Antigravity 回复超时（>${Math.round(timeoutMs / 1000)}s）。`);
+      }, timeoutMs);
+      turn.timeoutTimer.unref?.();
+
+      turn.pollTimer = setInterval(async () => {
+        if (turn.settled) return;
+        try {
+          if (agyClient.isLsAvailable()) {
+            const conv = await agyClient.getConversation(conversationId);
+            if (conv?.state?.runState === 'RUN_STATE_IDLE') {
+              const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+              const reply = await extractLatestAssistantReply(paths, {
+                afterStepIndex: turn.baselineStepIndex,
+                retryCount: 1,
+                retryDelayMs: 0,
+              });
+              if (reply?.content) {
+                void finalizeTurn(turn, '');
+              }
+            }
+          }
+        } catch {
+          // Poller is best-effort fallback
+        }
+      }, pollIntervalMs);
+      turn.pollTimer.unref?.();
+    });
+  }
+
+  async function handleIncomingQqMessage(evt) {
+    if (!evt || !qqChannel) return;
+    const config = getConfig();
+    const qqCfg = config?.qq || {};
+    const status = qqChannel.getStatus();
+
+    const allowList = Array.isArray(qqCfg.allowOpenIds) ? qqCfg.allowOpenIds : [];
+    if (allowList.length > 0 && !allowList.includes(evt.senderOpenId)) {
+      addLog('warn', `Blocked unauthorized QQ sender ${evt.senderOpenId}`, {
+        chatId: evt.chatId,
+      });
+      try {
+        await qqChannel.replyText(
+          evt.replyTarget,
+          `未授权访问：你的 Open ID (${evt.senderOpenId || 'unknown'}) 不在允许列表中，请在 Antigravity IM 设置面板中添加。`
+        );
+      } catch {
+        // Ignore unauthorized reply error
+      }
+      return;
+    }
+
+    const text = String(evt.text || '').trim();
+    if (!text) return;
+
+    const chatKey = makeChatKey({
+      channel: 'qq',
+      chatId: `${evt.chatType || 'c2c'}:${evt.chatId}`,
+    });
+
+    const cmdResult = await handleCommand({
+      text,
+      chatKey,
+      store,
+      agyClient,
+      config,
+      channel: 'qq',
+      channelStatus: status,
+      feishuStatus: feishuChannel.getStatus(),
+      sessionCache,
+      getModelCatalog,
+      modelCache,
+    });
+
+    if (cmdResult.handled) {
+      addLog('info', `Executed command in ${chatKey}`, { command: text.split(/\s+/)[0] });
+      const replyBody = cmdResult.text || cardToPlainText(cmdResult.card);
+      if (replyBody) {
+        await qqChannel.replyText(evt.replyTarget, replyBody);
+      }
+      return;
+    }
+
+    const activeCount = inFlightCounts.get(chatKey) || 0;
+    if (activeCount > 0) {
+      try {
+        await qqChannel.replyText(
+          evt.replyTarget,
+          '⏳ 当前会话上一条任务仍在处理中，已加入排队等待执行...'
+        );
+      } catch {
+        // Best-effort queue notice
+      }
+    }
+
+    inFlightCounts.set(chatKey, activeCount + 1);
+    const prevQueue = chatQueues.get(chatKey) || Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => executeQqTurn({ chatKey, evt, text }))
+      .finally(() => {
+        const remaining = (inFlightCounts.get(chatKey) || 1) - 1;
+        if (remaining <= 0) {
+          inFlightCounts.delete(chatKey);
+        } else {
+          inFlightCounts.set(chatKey, remaining);
+        }
+      });
+
+    chatQueues.set(chatKey, nextTask);
+    await nextTask;
+  }
+
   return {
     handleIncomingMessage,
+    handleIncomingQqMessage,
     onHookEvent,
     getLogs() {
       return [...logs];

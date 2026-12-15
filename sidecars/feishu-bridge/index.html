@@ -3,20 +3,68 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Antigravity IM — 飞书机器人</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <title>Antigravity IM — 飞书 / QQ 机器人</title>
+    <script src="/preload.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <main class="container">
       <header class="header">
         <div>
           <h1>Antigravity IM</h1>
-          <p class="subtitle">飞书机器人长连接桥接控制台 (MVP)</p>
+          <p class="subtitle">飞书 / QQ 机器人长连接桥接控制台</p>
         </div>
-        <div id="status-badge" class="badge badge-stopped">未连接</div>
+        <div class="header-badges">
+          <div id="status-badge" class="badge badge-stopped">飞书: 未连接</div>
+          <div id="qq-status-badge" class="badge badge-stopped">QQ: 未连接</div>
+        </div>
       </header>
 
+      <nav class="channel-tabs" aria-label="IM 通道切换">
+        <button type="button" class="tab-btn active" data-tab="feishu">飞书 / Lark</button>
+        <button type="button" class="tab-btn" data-tab="qq">QQ 机器人</button>
+      </nav>
+
       <section id="alert-banner" class="alert hidden"></section>
+
+      <div id="panel-feishu" class="tab-panel">
+
+      <section class="card">
+        <div class="card-header">
+          <h2>扫码一键连接（推荐）</h2>
+          <span class="meta">免手动创建应用与复制密钥</span>
+        </div>
+        <p class="qr-desc">
+          使用飞书 / Lark 手机端扫码授权，即可自动创建个人机器人、保存凭证并建立长连接。
+        </p>
+        <div class="actions">
+          <button type="button" id="btn-qr-start" class="btn btn-primary">
+            扫码创建并连接机器人
+          </button>
+          <button type="button" id="btn-qr-cancel" class="btn btn-ghost hidden">
+            取消扫码
+          </button>
+        </div>
+        <label class="checkbox-row qr-allow-row">
+          <input type="checkbox" id="qr-allow-self" />
+          <span>仅允许扫码本人访问（自动加入 Open ID 白名单）</span>
+        </label>
+        <div id="qr-panel" class="qr-panel hidden">
+          <div id="qr-svg-box" class="qr-svg-box"></div>
+          <div class="qr-meta">
+            <div id="qr-status-text" class="qr-status">请使用飞书 / Lark 扫码确认...</div>
+            <a
+              id="qr-open-link"
+              class="qr-link hidden"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在浏览器中打开授权链接
+            </a>
+          </div>
+        </div>
+      </section>
 
       <section class="card">
         <div class="card-header">
@@ -40,12 +88,9 @@
 
           <label>
             <span>默认模型</span>
-            <input
-              type="text"
-              id="defaultModel"
-              name="defaultModel"
-              placeholder="flash / pro / flash_lite"
-            />
+            <select id="defaultModel" name="defaultModel">
+              <option value="">跟随 Antigravity 默认</option>
+            </select>
           </label>
 
           <label>
@@ -102,6 +147,115 @@
           </div>
         </form>
       </section>
+      </div>
+
+      <div id="panel-qq" class="tab-panel hidden">
+        <section class="card">
+          <div class="card-header">
+            <h2>QQ 扫码一键连接（推荐）</h2>
+            <span class="meta">免手动复制 AppID 与 AppSecret</span>
+          </div>
+          <p class="qr-desc">
+            使用手机 QQ 扫描二维码确认授权，即可自动绑定 QQ 机器人、保存凭证并建立 WebSocket 长连接。
+          </p>
+          <div class="actions">
+            <button type="button" id="btn-qq-qr-start" class="btn btn-primary">
+              扫码连接 QQ 机器人
+            </button>
+            <button type="button" id="btn-qq-qr-cancel" class="btn btn-ghost hidden">
+              取消扫码
+            </button>
+          </div>
+          <label class="checkbox-row qr-allow-row">
+            <input type="checkbox" id="qq-qr-allow-self" />
+            <span>仅允许扫码本人访问（自动加入 Open ID 白名单）</span>
+          </label>
+          <div id="qq-qr-panel" class="qr-panel hidden">
+            <div id="qq-qr-svg-box" class="qr-svg-box"></div>
+            <div class="qr-meta">
+              <div id="qq-qr-status-text" class="qr-status">请使用手机 QQ 扫码确认...</div>
+              <a
+                id="qq-qr-open-link"
+                class="qr-link hidden"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                在浏览器中打开授权链接
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>QQ 机器人配置</h2>
+            <span id="qq-bot-meta" class="meta"></span>
+          </div>
+
+          <form id="qq-config-form" class="form-grid">
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="qq-enabled" name="enabled" />
+              <span>启用 QQ 机器人长连接</span>
+            </label>
+
+            <label>
+              <span>App ID</span>
+              <input type="text" id="qq-appId" name="appId" placeholder="102xxxxxx" autocomplete="off" />
+            </label>
+
+            <label>
+              <span>App Secret</span>
+              <input
+                type="password"
+                id="qq-appSecret"
+                name="appSecret"
+                placeholder="留空则保持已保存的密钥"
+                autocomplete="off"
+              />
+            </label>
+
+            <label>
+              <span>默认模型</span>
+              <select id="qq-defaultModel" name="defaultModel">
+                <option value="">跟随 Antigravity 默认</option>
+              </select>
+            </label>
+
+            <label>
+              <span>默认项目 ID（可选）</span>
+              <input
+                type="text"
+                id="qq-defaultProjectId"
+                name="defaultProjectId"
+                placeholder="可选 UUID"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="full-span">
+              <span>允许访问的 Open ID 白名单（可选，逗号或换行分隔；留空允许所有人）</span>
+              <textarea
+                id="qq-allowOpenIds"
+                name="allowOpenIds"
+                rows="2"
+                placeholder="user_openid_1, user_openid_2"
+              ></textarea>
+            </label>
+
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="qq-markdownSupport" name="markdownSupport" />
+              <span>机器人已开通原生 Markdown 消息权限（未开通请保持关闭）</span>
+            </label>
+
+            <div class="actions full-span">
+              <button type="button" id="btn-qq-test" class="btn btn-secondary">测试凭证</button>
+              <button type="submit" id="btn-qq-save" class="btn btn-primary">保存并重连</button>
+              <button type="button" id="btn-qq-disconnect" class="btn btn-ghost">断开</button>
+            </div>
+          </form>
+        </section>
+      </div>
 
       <section class="card">
         <div class="card-header">
@@ -126,6 +280,6 @@
         <div id="logs-container" class="logs-list"></div>
       </section>
     </main>
-    <script type="module" src="./app.js"></script>
+    <script src="/app.js"></script>
   </body>
 </html>

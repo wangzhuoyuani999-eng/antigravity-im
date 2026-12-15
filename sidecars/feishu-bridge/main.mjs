@@ -6,13 +6,17 @@ import { createAgyClient } from './lib/agy-client.mjs';
 import {
   loadConfig,
   maskConfigForUi,
+  normalizeAllowOpenIds,
   normalizeConfig,
   resolveBindingsPath,
   resolveDataDir,
   saveConfig,
 } from './lib/config.mjs';
 import { createFeishuChannel } from './lib/feishu-channel.mjs';
+import { createFeishuQrManager } from './lib/feishu-qr.mjs';
 import { startHookServer } from './lib/hook-server.mjs';
+import { createQqChannel } from './lib/qq-channel.mjs';
+import { createQqQrManager } from './lib/qq-qr.mjs';
 import { createRouter } from './lib/router.mjs';
 import { BindingStore } from './lib/store.mjs';
 
@@ -64,12 +68,95 @@ export async function createBridgeRuntime({
   const store = new BindingStore(resolveBindingsPath(dataDir));
   const agyClient = createAgyClient({ env });
   const feishuChannel = createFeishuChannel({ logger });
+  const qqChannel = createQqChannel({ logger });
+  const qrManager = createFeishuQrManager({
+    logger,
+    onComplete: async ({ appId, appSecret, domain, openId, addSelfToAllowlist }) => {
+      let updatedAllowOpenIds;
+      if (addSelfToAllowlist && openId) {
+        updatedAllowOpenIds = normalizeAllowOpenIds([
+          ...(config?.feishu?.allowOpenIds || []),
+          openId,
+        ]);
+      }
+      config = saveConfig(dataDir, {
+        feishu: {
+          enabled: true,
+          domain,
+          appId,
+          appSecret,
+          ...(updatedAllowOpenIds ? { allowOpenIds: updatedAllowOpenIds } : {}),
+        },
+      });
+      const status = await feishuChannel.start(config, router.handleIncomingMessage);
+      return { botName: status?.botName || '' };
+    },
+  });
+  const qqQrManager = createQqQrManager({
+    logger,
+    onComplete: async ({ appId, appSecret, openId, addSelfToAllowlist }) => {
+      let updatedAllowOpenIds;
+      if (addSelfToAllowlist && openId) {
+        updatedAllowOpenIds = normalizeAllowOpenIds([
+          ...(config?.qq?.allowOpenIds || []),
+          openId,
+        ]);
+      }
+      config = saveConfig(dataDir, {
+        qq: {
+          enabled: true,
+          appId,
+          appSecret,
+          ...(updatedAllowOpenIds ? { allowOpenIds: updatedAllowOpenIds } : {}),
+        },
+      });
+      const status = await qqChannel.start(config, router.handleIncomingQqMessage);
+      return { botName: status?.botName || '' };
+    },
+  });
+
+  let modelCatalogCache = { models: [], defaultModelId: '', fetchedAt: 0 };
+
+  async function getModelCatalog({ force = false } = {}) {
+    const now = Date.now();
+    if (
+      !force &&
+      modelCatalogCache.models.length > 0 &&
+      now - modelCatalogCache.fetchedAt < 30000
+    ) {
+      return {
+        models: modelCatalogCache.models,
+        defaultModelId: modelCatalogCache.defaultModelId,
+      };
+    }
+    try {
+      const fresh = await agyClient.listModels();
+      if (Array.isArray(fresh?.models) && fresh.models.length > 0) {
+        modelCatalogCache = {
+          models: fresh.models,
+          defaultModelId: fresh.defaultModelId || '',
+          fetchedAt: now,
+        };
+      }
+      return {
+        models: fresh?.models?.length ? fresh.models : modelCatalogCache.models,
+        defaultModelId: fresh?.defaultModelId || modelCatalogCache.defaultModelId || '',
+      };
+    } catch {
+      return {
+        models: modelCatalogCache.models,
+        defaultModelId: modelCatalogCache.defaultModelId,
+      };
+    }
+  }
 
   const router = createRouter({
     getConfig: () => config,
     store,
     agyClient,
     feishuChannel,
+    qqChannel,
+    getModelCatalog,
     appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || '',
     logger,
   });
@@ -80,12 +167,18 @@ export async function createBridgeRuntime({
     logger,
   });
 
-  function buildStatePayload() {
+  async function buildStatePayload() {
+    const catalog = await getModelCatalog();
     return {
       config: maskConfigForUi(config),
       status: feishuChannel.getStatus(),
+      qqStatus: qqChannel.getStatus(),
       bindings: store.list(),
       logs: router.getLogs().slice(-50).reverse(),
+      models: catalog.models,
+      defaultModelId: catalog.defaultModelId,
+      qr: qrManager.getState(),
+      qqQr: qqQrManager.getState(),
       runtime: {
         lsAvailable: agyClient.isLsAvailable(),
         dataDir,
@@ -110,7 +203,7 @@ export async function createBridgeRuntime({
         return {
           status: 200,
           contentType: 'application/json; charset=utf-8',
-          body: JSON.stringify(buildStatePayload()),
+          body: JSON.stringify(await buildStatePayload()),
         };
       }
 
@@ -120,7 +213,7 @@ export async function createBridgeRuntime({
         return {
           status: 200,
           contentType: 'application/json; charset=utf-8',
-          body: JSON.stringify(buildStatePayload()),
+          body: JSON.stringify(await buildStatePayload()),
         };
       }
 
@@ -140,7 +233,7 @@ export async function createBridgeRuntime({
         return {
           status: 200,
           contentType: 'application/json; charset=utf-8',
-          body: JSON.stringify(buildStatePayload()),
+          body: JSON.stringify(await buildStatePayload()),
         };
       }
 
@@ -149,7 +242,89 @@ export async function createBridgeRuntime({
         return {
           status: 200,
           contentType: 'application/json; charset=utf-8',
-          body: JSON.stringify(buildStatePayload()),
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/feishu/qr/start' && method === 'POST') {
+        await qrManager.start({
+          domain: data?.domain,
+          addSelfToAllowlist: Boolean(data?.addSelfToAllowlist),
+        });
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/feishu/qr/cancel' && method === 'POST') {
+        qrManager.cancel();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/qq/config' && method === 'POST') {
+        const qqPayload = data?.qq && typeof data.qq === 'object' ? data.qq : data || {};
+        config = saveConfig(dataDir, { qq: qqPayload });
+        await qqChannel.start(config, router.handleIncomingQqMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/qq/test' && method === 'POST') {
+        const qqPayload = data?.qq && typeof data.qq === 'object' ? data.qq : data || {};
+        const candidate = normalizeConfig({ qq: qqPayload }, config);
+        const info = await qqChannel.testConnection(candidate);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(info),
+        };
+      }
+
+      if (pathname === '/api/qq/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await qqChannel.start(config, router.handleIncomingQqMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/qq/disconnect' && method === 'POST') {
+        await qqChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/qq/qr/start' && method === 'POST') {
+        await qqQrManager.start({
+          addSelfToAllowlist: Boolean(data?.addSelfToAllowlist),
+        });
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/qq/qr/cancel' && method === 'POST') {
+        qqQrManager.cancel();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
         };
       }
 
@@ -166,7 +341,7 @@ export async function createBridgeRuntime({
         return {
           status: 200,
           contentType: 'application/json; charset=utf-8',
-          body: JSON.stringify(buildStatePayload()),
+          body: JSON.stringify(await buildStatePayload()),
         };
       }
 
@@ -190,10 +365,16 @@ export async function createBridgeRuntime({
     if (config?.feishu?.enabled && config?.feishu?.appId && config?.feishu?.appSecret) {
       await feishuChannel.start(config, router.handleIncomingMessage);
     }
+    if (config?.qq?.enabled && config?.qq?.appId && config?.qq?.appSecret) {
+      await qqChannel.start(config, router.handleIncomingQqMessage);
+    }
   }
 
   async function shutdown() {
+    qrManager.dispose();
+    qqQrManager.dispose();
     await feishuChannel.stop();
+    await qqChannel.stop();
     await hookServer.close();
   }
 
@@ -261,6 +442,14 @@ export async function startBridgeServer({ port = Number(process.env.PORT || 3849
       ['/api/feishu/test', 'POST'],
       ['/api/feishu/reconnect', 'POST'],
       ['/api/feishu/disconnect', 'POST'],
+      ['/api/feishu/qr/start', 'POST'],
+      ['/api/feishu/qr/cancel', 'POST'],
+      ['/api/qq/config', 'POST'],
+      ['/api/qq/test', 'POST'],
+      ['/api/qq/reconnect', 'POST'],
+      ['/api/qq/disconnect', 'POST'],
+      ['/api/qq/qr/start', 'POST'],
+      ['/api/qq/qr/cancel', 'POST'],
       ['/api/bindings/delete', 'POST'],
     ];
 
@@ -300,6 +489,14 @@ export async function startBridgeServer({ port = Number(process.env.PORT || 3849
     if (method === 'GET' && pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...NO_STORE_HEADERS });
       res.end(readAsset('index.html'));
+      return;
+    }
+    if (method === 'GET' && pathname === '/preload.js') {
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        ...NO_STORE_HEADERS,
+      });
+      res.end('// standalone mode\n');
       return;
     }
     if (method === 'GET' && pathname === '/app.js') {

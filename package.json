@@ -12,9 +12,13 @@
     "dev": "node sidecars/feishu-bridge/main.mjs",
     "test": "node --test test/*.test.mjs",
     "install:plugin": "node scripts/install-plugin.mjs",
-    "uninstall:plugin": "node scripts/install-plugin.mjs --uninstall"
+    "uninstall:plugin": "node scripts/install-plugin.mjs --uninstall",
+    "fix:win-wrappers": "node scripts/fix-win-wrappers.mjs"
   },
   "dependencies": {
-    "@larksuiteoapi/node-sdk": "^1.45.0"
+    "@larksuiteoapi/node-sdk": "^1.45.0",
+    "@tencent-connect/qqbot-connector": "^1.2.0",
+    "@tencent-connect/qqbot-nodejs": "^1.1.0",
+    "qrcode": "^1.5.4"
   }
 }

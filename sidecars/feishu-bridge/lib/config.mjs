@@ -13,7 +13,17 @@ export const DEFAULT_CONFIG = Object.freeze({
     groupRequireMention: true,
     threadMode: false,
     allowOpenIds: [],
-    defaultModel: 'flash',
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
+  qq: {
+    enabled: false,
+    appId: '',
+    appSecret: '',
+    allowOpenIds: [],
+    markdownSupport: false,
+    defaultModel: '',
     defaultProjectId: '',
     turnTimeoutMs: 600000,
   },
@@ -76,10 +86,7 @@ export function normalizeAllowOpenIds(raw) {
   return deduped;
 }
 
-export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
-  const base = existing?.feishu ?? DEFAULT_CONFIG.feishu;
-  const raw = incoming?.feishu && typeof incoming.feishu === 'object' ? incoming.feishu : incoming;
-
+function normalizeFeishuSection(raw = {}, base = DEFAULT_CONFIG.feishu) {
   const rawDomain = String(raw?.domain ?? base.domain ?? 'feishu').trim().toLowerCase();
   const domain = rawDomain === 'lark' ? 'lark' : 'feishu';
 
@@ -99,32 +106,87 @@ export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
     : 600000;
 
   return {
-    feishu: {
-      enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
-      domain,
-      appId:
-        typeof raw?.appId === 'string' ? raw.appId.trim() : String(base.appId || '').trim(),
-      appSecret,
-      groupRequireMention:
-        typeof raw?.groupRequireMention === 'boolean'
-          ? raw.groupRequireMention
-          : base.groupRequireMention !== false,
-      threadMode:
-        typeof raw?.threadMode === 'boolean' ? raw.threadMode : Boolean(base.threadMode),
-      allowOpenIds:
-        raw?.allowOpenIds !== undefined
-          ? normalizeAllowOpenIds(raw.allowOpenIds)
-          : normalizeAllowOpenIds(base.allowOpenIds),
-      defaultModel:
-        typeof raw?.defaultModel === 'string'
-          ? raw.defaultModel.trim() || 'flash'
-          : String(base.defaultModel || 'flash').trim() || 'flash',
-      defaultProjectId:
-        typeof raw?.defaultProjectId === 'string'
-          ? raw.defaultProjectId.trim()
-          : String(base.defaultProjectId || '').trim(),
-      turnTimeoutMs,
-    },
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    domain,
+    appId:
+      typeof raw?.appId === 'string' ? raw.appId.trim() : String(base.appId || '').trim(),
+    appSecret,
+    groupRequireMention:
+      typeof raw?.groupRequireMention === 'boolean'
+        ? raw.groupRequireMention
+        : base.groupRequireMention !== false,
+    threadMode:
+      typeof raw?.threadMode === 'boolean' ? raw.threadMode : Boolean(base.threadMode),
+    allowOpenIds:
+      raw?.allowOpenIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowOpenIds)
+        : normalizeAllowOpenIds(base.allowOpenIds),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
+function normalizeQqSection(raw = {}, base = DEFAULT_CONFIG.qq) {
+  let appSecret = base.appSecret || '';
+  if (raw?.clearAppSecret === true) {
+    appSecret = '';
+  } else if (typeof raw?.appSecret === 'string') {
+    const candidate = raw.appSecret.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      appSecret = candidate;
+    }
+  }
+
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    appId:
+      typeof raw?.appId === 'string' ? raw.appId.trim() : String(base.appId || '').trim(),
+    appSecret,
+    allowOpenIds:
+      raw?.allowOpenIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowOpenIds)
+        : normalizeAllowOpenIds(base.allowOpenIds),
+    markdownSupport:
+      typeof raw?.markdownSupport === 'boolean'
+        ? raw.markdownSupport
+        : Boolean(base.markdownSupport),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
+export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
+  const baseFeishu = existing?.feishu ?? DEFAULT_CONFIG.feishu;
+  const baseQq = existing?.qq ?? DEFAULT_CONFIG.qq;
+  const hasFeishuKey = Boolean(incoming?.feishu && typeof incoming.feishu === 'object');
+  const hasQqKey = Boolean(incoming?.qq && typeof incoming.qq === 'object');
+  const isFlatFeishu = !hasFeishuKey && !hasQqKey;
+
+  const rawFeishu = hasFeishuKey ? incoming.feishu : isFlatFeishu ? incoming : {};
+  const rawQq = hasQqKey ? incoming.qq : {};
+
+  return {
+    feishu: normalizeFeishuSection(rawFeishu, baseFeishu),
+    qq: normalizeQqSection(rawQq, baseQq),
   };
 }
 
@@ -149,12 +211,19 @@ export function maskSecret(secret) {
 
 export function maskConfigForUi(config) {
   const feishu = config?.feishu ?? DEFAULT_CONFIG.feishu;
+  const qq = config?.qq ?? DEFAULT_CONFIG.qq;
   return {
     feishu: {
       ...feishu,
       appSecret: '',
       hasAppSecret: Boolean(feishu.appSecret),
       appSecretMasked: maskSecret(feishu.appSecret),
+    },
+    qq: {
+      ...qq,
+      appSecret: '',
+      hasAppSecret: Boolean(qq.appSecret),
+      appSecretMasked: maskSecret(qq.appSecret),
     },
   };
 }

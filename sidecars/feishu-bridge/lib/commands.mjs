@@ -11,20 +11,45 @@ export function parseSlashCommand(text) {
   };
 }
 
+function formatModelDisplay(modelId, models = []) {
+  const clean = String(modelId || '').trim();
+  if (!clean) return '自动 (跟随 Antigravity 默认)';
+  const found = models.find((m) => m.id === clean);
+  if (found?.label && found.label !== clean) {
+    return `${found.label} (\`${clean}\`)`;
+  }
+  return `\`${clean}\``;
+}
+
 export async function handleCommand({
   text,
   chatKey,
   store,
   agyClient,
   config,
+  channel = 'feishu',
+  channelStatus,
   feishuStatus,
   sessionCache,
+  getModelCatalog = async () => ({ models: [], defaultModelId: '' }),
+  modelCache,
 }) {
   const cmd = parseSlashCommand(text);
   if (!cmd) return { handled: false };
 
+  const activeChannel = String(channel || 'feishu').toLowerCase() === 'qq' ? 'qq' : 'feishu';
+  const activeStatus = channelStatus || feishuStatus;
+  const channelCfg = config?.[activeChannel] || config?.feishu || {};
+  const channelLabel = activeChannel === 'qq' ? 'QQ 通道' : '飞书通道';
+  const defaultChatTitle = activeChannel === 'qq' ? 'QQ Chat' : 'Feishu Chat';
+
   const binding = store.get(chatKey);
-  const effectiveModel = binding?.model || config?.feishu?.defaultModel || 'flash';
+  const catalog = await getModelCatalog().catch(() => ({ models: [], defaultModelId: '' }));
+  const models = Array.isArray(catalog?.models) ? catalog.models : [];
+  const defaultModelId = String(catalog?.defaultModelId || '');
+  const effectiveModel =
+    binding?.model || channelCfg.defaultModel || defaultModelId || 'flash';
+  const modelDisplay = formatModelDisplay(effectiveModel, models);
 
   switch (cmd.name) {
     case 'help': {
@@ -36,10 +61,10 @@ export async function handleCommand({
           body: [
             '- `/help` — 显示帮助信息',
             '- `/new [标题]` — 开启并绑定新的 Antigravity 会话',
-            '- `/status` — 查看飞书连接与当前绑定会话状态',
+            '- `/status` — 查看通道连接与当前绑定会话状态',
             '- `/sessions` — 列出最近 Antigravity 会话（按序号）',
             '- `/session <序号或ID>` — 切换当前聊天绑定的会话',
-            '- `/model [模型名]` — 查看或切换当前聊天模型（如 `flash` / `pro` / `flash_lite`）',
+            '- `/model [序号|模型ID|default]` — 查看可用的 Antigravity 模型或切换当前聊天模型',
             '- `/reset` — 解除当前聊天与会话的绑定',
           ].join('\n'),
           footer: `当前模型: ${effectiveModel}`,
@@ -50,10 +75,10 @@ export async function handleCommand({
     case 'status': {
       const lsOk = agyClient.isLsAvailable();
       const lines = [
-        `**飞书通道**: ${feishuStatus?.state || 'stopped'}${feishuStatus?.botName ? ` (${feishuStatus.botName})` : ''}`,
+        `**${channelLabel}**: ${activeStatus?.state || 'stopped'}${activeStatus?.botName ? ` (${activeStatus.botName})` : ''}`,
         `**Language Server**: ${lsOk ? '已连接' : 'CLI 回退模式 (未检测到 LS 环境变量)'}`,
         `**当前聊天键**: \`${chatKey}\``,
-        `**默认模型**: \`${effectiveModel}\``,
+        `**当前模型**: ${modelDisplay}`,
       ];
       if (binding?.conversationId) {
         lines.push(`**绑定会话**: \`${binding.conversationId}\``);
@@ -76,7 +101,7 @@ export async function handleCommand({
         handled: true,
         card: buildStatusCard({
           title: 'Antigravity IM 状态',
-          status: feishuStatus?.state === 'connected' ? 'done' : 'info',
+          status: activeStatus?.state === 'connected' ? 'done' : 'info',
           body: lines.join('\n'),
         }),
       };
@@ -104,12 +129,13 @@ export async function handleCommand({
             prompt: '',
             title,
             model: effectiveModel,
-            projectId: config?.feishu?.defaultProjectId || '',
+            projectId: channelCfg.defaultProjectId || '',
+            tags: ['antigravity-im', activeChannel],
           });
           if (created?.conversationId) {
             store.set(chatKey, {
               conversationId: created.conversationId,
-              title: title || 'Feishu Chat',
+              title: title || defaultChatTitle,
               model: effectiveModel,
               messageCount: 0,
             });
@@ -260,17 +286,80 @@ export async function handleCommand({
 
     case 'model': {
       if (!cmd.args) {
+        const lines = [`**当前聊天模型**: ${modelDisplay}`];
+        if (models.length > 0) {
+          modelCache?.set(
+            chatKey,
+            models.map((m) => m.id)
+          );
+          lines.push('', '**可用 Antigravity 模型**:');
+          models.forEach((m, idx) => {
+            const tags = [
+              m.isDefault ? '默认' : '',
+              m.id === effectiveModel ? '当前' : '',
+            ].filter(Boolean);
+            const suffix = tags.length ? ` *(${tags.join(' / ')})*` : '';
+            lines.push(`${idx + 1}. ${m.label} — \`${m.id}\`${suffix}`);
+          });
+          lines.push('', '用法: `/model <序号 | 模型ID | default>`');
+        } else {
+          lines.push('', '用法: `/model <模型ID | default>`');
+        }
         return {
           handled: true,
           card: buildStatusCard({
-            title: '当前模型',
+            title: 'Antigravity 模型列表',
             status: 'info',
-            body: `当前聊天模型: \`${effectiveModel}\`\n用法: \`/model <flash_lite|flash|pro|模型ID>\``,
+            body: lines.join('\n'),
           }),
         };
       }
 
-      const nextModel = cmd.args.split(/\s+/)[0];
+      const rawArg = cmd.args.trim();
+      const lowerArg = rawArg.toLowerCase();
+      if (lowerArg === 'default' || lowerArg === 'auto') {
+        if (binding) {
+          store.update(chatKey, { model: '' });
+        } else {
+          store.set(chatKey, { conversationId: '', model: '', messageCount: 0 });
+        }
+        const fallbackModel = channelCfg.defaultModel || defaultModelId || 'flash';
+        return {
+          handled: true,
+          card: buildStatusCard({
+            title: '模型已恢复默认',
+            status: 'done',
+            body: `当前聊天将跟随默认配置: ${formatModelDisplay(fallbackModel, models)}`,
+          }),
+        };
+      }
+
+      let nextModel = rawArg;
+      if (/^\d+$/.test(rawArg)) {
+        const idx = Number(rawArg) - 1;
+        const cached = modelCache?.get(chatKey) || models.map((m) => m.id);
+        if (idx < 0 || idx >= cached.length) {
+          return {
+            handled: true,
+            card: buildStatusCard({
+              title: '无效模型序号',
+              status: 'error',
+              body: '请先发送 `/model` 查看模型序号，或直接传入模型 ID。',
+            }),
+          };
+        }
+        nextModel = cached[idx];
+      } else {
+        const matched = models.find(
+          (m) => m.id === rawArg || m.label.toLowerCase() === lowerArg
+        );
+        if (matched) {
+          nextModel = matched.id;
+        } else {
+          nextModel = rawArg.split(/\s+/)[0];
+        }
+      }
+
       if (binding) {
         store.update(chatKey, { model: nextModel });
       } else {
@@ -281,7 +370,7 @@ export async function handleCommand({
         card: buildStatusCard({
           title: '模型已更新',
           status: 'done',
-          body: `当前聊天后续消息将使用模型: \`${nextModel}\``,
+          body: `当前聊天后续消息将使用模型: ${formatModelDisplay(nextModel, models)}`,
         }),
       };
     }

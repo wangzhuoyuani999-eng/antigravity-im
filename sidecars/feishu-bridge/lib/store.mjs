@@ -1,8 +1,12 @@
 import { atomicWriteJson, readJsonSafe } from './config.mjs';
 
-export function makeChatKey({ chatId, rootId = '', threadMode = false }) {
+export function makeChatKey({ channel = 'feishu', chatId, rootId = '', threadMode = false }) {
+  const cleanChannel = String(channel || 'feishu').trim().toLowerCase() || 'feishu';
   const cleanChatId = String(chatId || '').trim();
   const cleanRootId = String(rootId || '').trim();
+  if (cleanChannel === 'qq') {
+    return `qq:${cleanChatId}`;
+  }
   if (threadMode && cleanRootId) {
     return `feishu:${cleanChatId}:thread:${cleanRootId}`;
   }
