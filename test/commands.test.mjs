@@ -23,6 +23,16 @@ test('saveConfig preserves existing appSecret when blank or masked sentinel is s
     });
     assert.equal(afterMasked.feishu.appSecret, 'sec_real_123456');
     assert.equal(loadConfig(dir).feishu.appSecret, 'sec_real_123456');
+
+    const withBlankModel = saveConfig(dir, {
+      feishu: { defaultModel: 'gemini-4-neon-high' },
+    });
+    assert.equal(withBlankModel.feishu.defaultModel, 'gemini-4-neon-high');
+
+    const clearedModel = saveConfig(dir, {
+      feishu: { defaultModel: '' },
+    });
+    assert.equal(clearedModel.feishu.defaultModel, '');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -94,6 +104,54 @@ test('slash commands handle /help, /new, /sessions, /session, /model, /status, /
 
     const nonCmd = await run('普通消息');
     assert.equal(nonCmd.handled, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('/model lists live Antigravity models and supports index, ID, and default', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-im-model-cmd-'));
+  try {
+    const store = new BindingStore(join(dir, 'bindings.json'));
+    const sessionCache = new Map();
+    const modelCache = new Map();
+    const config = { feishu: { defaultModel: '' } };
+    const feishuStatus = { state: 'connected', botName: 'TestBot' };
+    const catalog = {
+      defaultModelId: 'gemini-4-neon-high',
+      models: [
+        { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', isDefault: true },
+        { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', isDefault: false },
+      ],
+    };
+    const agyClient = { isLsAvailable: () => true };
+    const run = (text) =>
+      handleCommand({
+        text,
+        chatKey: 'feishu:oc_m1',
+        store,
+        agyClient,
+        config,
+        feishuStatus,
+        sessionCache,
+        getModelCatalog: async () => catalog,
+        modelCache,
+      });
+
+    const listRes = await run('/model');
+    assert.match(listRes.card.body.elements[0].content, /Gemini 4 Neon \(High\)/);
+    assert.match(listRes.card.body.elements[0].content, /claude-opus-5-5-high/);
+
+    const pickByIndex = await run('/model 2');
+    assert.equal(pickByIndex.card.header.template, 'green');
+    assert.equal(store.get('feishu:oc_m1')?.model, 'claude-opus-5-5-high');
+
+    const pickById = await run('/model gemini-4-neon-high');
+    assert.equal(store.get('feishu:oc_m1')?.model, 'gemini-4-neon-high');
+
+    const resetDefault = await run('/model default');
+    assert.equal(resetDefault.card.header.template, 'green');
+    assert.equal(store.get('feishu:oc_m1')?.model, '');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

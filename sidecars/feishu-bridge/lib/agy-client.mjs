@@ -158,8 +158,8 @@ export function createAgyClient({
     if (address && csrfToken) {
       const payload = {
         tags,
-        model: model || 'flash',
       };
+      if (model) payload.model = model;
       if (effectiveProjectId) payload.projectId = effectiveProjectId;
       if (title) payload.title = title;
       if (prompt) payload.prompt = [{ text: prompt }];
@@ -226,11 +226,59 @@ export function createAgyClient({
     return Array.isArray(data?.conversations) ? data.conversations : [];
   }
 
+  async function listModels() {
+    const { address, csrfToken } = getLsConnection();
+    if (!address || !csrfToken) {
+      return { models: [], defaultModelId: '' };
+    }
+    try {
+      const res = await fetchFn(
+        `http://${address}/exa.language_server_pb.LanguageServerService/GetCascadeModelConfigData`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-codeium-csrf-token': csrfToken,
+          },
+          body: '{}',
+        }
+      );
+      if (!res.ok) {
+        return { models: [], defaultModelId: '' };
+      }
+      const data = await res.json().catch(() => ({}));
+      const defaultPlaceholder = String(
+        data?.defaultOverrideModelConfig?.modelOrAlias?.model || ''
+      ).trim();
+      const rawConfigs = Array.isArray(data?.clientModelConfigs) ? data.clientModelConfigs : [];
+      const seen = new Set();
+      const models = [];
+      for (const item of rawConfigs) {
+        const id = String(item?.modelId || '').trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        models.push({
+          id,
+          label: String(item?.label || id).trim(),
+          tag: String(item?.tagTitle || '').trim(),
+          isDefault: Boolean(
+            defaultPlaceholder && item?.modelOrAlias?.model === defaultPlaceholder
+          ),
+        });
+      }
+      const defaultModelId = models.find((m) => m.isDefault)?.id || models[0]?.id || '';
+      return { models, defaultModelId };
+    } catch {
+      return { models: [], defaultModelId: '' };
+    }
+  }
+
   return {
     createConversation,
     sendUserMessage,
     getConversation,
     listConversations,
+    listModels,
     isLsAvailable() {
       const { address, csrfToken } = getLsConnection();
       return Boolean(address && csrfToken);

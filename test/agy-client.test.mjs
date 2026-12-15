@@ -95,3 +95,51 @@ test('sendUserMessage invokes language_server.exe agentapi send-message --as-use
     'follow up question',
   ]);
 });
+
+test('listModels fetches GetCascadeModelConfigData and resolves defaultModelId', async () => {
+  let capturedUrl = '';
+  let capturedHeaders = null;
+
+  const client = createAgyClient({
+    env: {
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:50301',
+      ANTIGRAVITY_CSRF_TOKEN: 'csrf-secret',
+    },
+    fetchFn: async (url, options) => {
+      capturedUrl = url;
+      capturedHeaders = options.headers;
+      return new Response(
+        JSON.stringify({
+          defaultOverrideModelConfig: {
+            modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' },
+          },
+          clientModelConfigs: [
+            {
+              label: 'Gemini 4 Neon (High)',
+              modelId: 'gemini-4-neon-high',
+              tagTitle: 'New',
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' },
+            },
+            {
+              label: 'Claude Opus 5.5 (High)',
+              modelId: 'claude-opus-5-5-high',
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M402' },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    },
+  });
+
+  const catalog = await client.listModels();
+  assert.equal(
+    capturedUrl,
+    'http://127.0.0.1:50301/exa.language_server_pb.LanguageServerService/GetCascadeModelConfigData'
+  );
+  assert.equal(capturedHeaders['x-codeium-csrf-token'], 'csrf-secret');
+  assert.equal(catalog.defaultModelId, 'gemini-4-neon-high');
+  assert.equal(catalog.models.length, 2);
+  assert.equal(catalog.models[0].isDefault, true);
+  assert.equal(catalog.models[1].isDefault, false);
+});
