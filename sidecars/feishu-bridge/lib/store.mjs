@@ -7,6 +7,9 @@ export function makeChatKey({ channel = 'feishu', chatId, rootId = '', threadMod
   if (cleanChannel === 'qq') {
     return `qq:${cleanChatId}`;
   }
+  if (cleanChannel === 'dingtalk') {
+    return `dingtalk:${cleanChatId}`;
+  }
   if (threadMode && cleanRootId) {
     return `feishu:${cleanChatId}:thread:${cleanRootId}`;
   }

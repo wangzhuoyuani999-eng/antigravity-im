@@ -100,16 +100,89 @@ let lastHandledQrErrorKey = '';
 let lastRenderedQqQrKey = '';
 let lastHandledQqQrSuccessId = '';
 let lastHandledQqQrErrorKey = '';
+let lastRenderedDtQrKey = '';
+let lastHandledDtQrSuccessId = '';
+let lastHandledDtQrErrorKey = '';
 let pollTimerId = null;
 let currentPollIntervalMs = 5000;
 
 function setActiveTab(tab) {
-  const target = tab === 'qq' ? 'qq' : 'feishu';
+  const target = tab === 'qq' ? 'qq' : tab === 'dingtalk' ? 'dingtalk' : 'feishu';
   document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
   });
   $('panel-feishu').classList.toggle('hidden', target !== 'feishu');
   $('panel-qq').classList.toggle('hidden', target !== 'qq');
+  $('panel-dingtalk').classList.toggle('hidden', target !== 'dingtalk');
+}
+
+function renderDingtalkQrState(qr, fullState) {
+  const panel = $('dt-qr-panel');
+  const svgBox = $('dt-qr-svg-box');
+  const statusEl = $('dt-qr-status-text');
+  const linkEl = $('dt-qr-open-link');
+  const cancelBtn = $('btn-dt-qr-cancel');
+  const startBtn = $('btn-dt-qr-start');
+
+  if (!qr || qr.state === 'idle' || qr.state === 'cancelled') {
+    panel.classList.add('hidden');
+    cancelBtn.classList.add('hidden');
+    startBtn.disabled = false;
+    lastRenderedDtQrKey = '';
+    svgBox.innerHTML = '';
+    return;
+  }
+
+  const isActive = QR_ACTIVE_STATES.has(qr.state);
+  cancelBtn.classList.toggle('hidden', !isActive);
+  startBtn.disabled = qr.state === 'starting' || qr.state === 'connecting';
+
+  if (qr.qrSvg) {
+    panel.classList.remove('hidden');
+    const renderKey = `${qr.sessionId}:${qr.qrSvg.length}`;
+    if (lastRenderedDtQrKey !== renderKey) {
+      svgBox.innerHTML = qr.qrSvg;
+      lastRenderedDtQrKey = renderKey;
+    }
+    if (qr.url) {
+      linkEl.href = qr.url;
+      linkEl.classList.remove('hidden');
+    } else {
+      linkEl.classList.add('hidden');
+    }
+
+    const remainSec = qr.expiresAt
+      ? Math.max(0, Math.ceil((qr.expiresAt - Date.now()) / 1000))
+      : 0;
+    const prefix =
+      qr.state === 'connecting'
+        ? '授权成功，正在保存凭证并建立钉钉 Stream 长连接...'
+        : '请使用手机钉钉扫码确认授权';
+    statusEl.textContent =
+      remainSec > 0 && qr.state !== 'connecting'
+        ? `${prefix}（剩余 ${remainSec}s）`
+        : prefix;
+    return;
+  }
+
+  panel.classList.add('hidden');
+  svgBox.innerHTML = '';
+  lastRenderedDtQrKey = '';
+
+  if (qr.state === 'success' && qr.sessionId && qr.sessionId !== lastHandledDtQrSuccessId) {
+    lastHandledDtQrSuccessId = qr.sessionId;
+    const botLabel = qr.result?.botName ? `「${qr.result.botName}」` : '';
+    showAlert(`钉钉扫码授权成功！已自动保存凭证并连接机器人${botLabel}。`, 'success');
+    if (fullState) {
+      renderState(fullState, { hydrateForm: true });
+    }
+  } else if (qr.state === 'expired' || qr.state === 'error') {
+    const errKey = `${qr.sessionId}:${qr.state}:${qr.error || ''}`;
+    if (errKey !== lastHandledDtQrErrorKey) {
+      lastHandledDtQrErrorKey = errKey;
+      showAlert(qr.error || '钉钉扫码授权失败，请重试。', 'error');
+    }
+  }
 }
 
 function renderQqQrState(qr, fullState) {
@@ -251,10 +324,11 @@ function renderQrState(qr, fullState) {
   }
 }
 
-function scheduleNextPoll(feishuQr, qqQr) {
+function scheduleNextPoll(feishuQr, qqQr, dingtalkQr) {
   const active =
     (feishuQr && QR_ACTIVE_STATES.has(feishuQr.state)) ||
-    (qqQr && QR_ACTIVE_STATES.has(qqQr.state));
+    (qqQr && QR_ACTIVE_STATES.has(qqQr.state)) ||
+    (dingtalkQr && QR_ACTIVE_STATES.has(dingtalkQr.state));
   const targetMs = active ? 2000 : 5000;
   if (pollTimerId && currentPollIntervalMs === targetMs) return;
   if (pollTimerId) clearInterval(pollTimerId);
@@ -277,6 +351,12 @@ function renderState(state, { hydrateForm = false } = {}) {
   qqBadge.className = `badge badge-${qqStatusKey}`;
   qqBadge.textContent = `QQ: ${STATE_LABEL[qqStatusKey] || qqStatusKey}`;
 
+  const dtStatus = state?.dingtalkStatus || {};
+  const dtBadge = $('dt-status-badge');
+  const dtStatusKey = dtStatus.state || 'stopped';
+  dtBadge.className = `badge badge-${dtStatusKey}`;
+  dtBadge.textContent = `钉钉: ${STATE_LABEL[dtStatusKey] || dtStatusKey}`;
+
   const botParts = [];
   if (status.botName) botParts.push(`机器人: ${status.botName}`);
   if (status.botOpenId) botParts.push(`OpenID: ${status.botOpenId}`);
@@ -287,7 +367,12 @@ function renderState(state, { hydrateForm = false } = {}) {
   if (qqStatus.appId) qqBotParts.push(`AppID: ${qqStatus.appId}`);
   $('qq-bot-meta').textContent = qqBotParts.join(' · ');
 
-  const errMsg = status.lastError || qqStatus.lastError;
+  const dtBotParts = [];
+  if (dtStatus.botName) dtBotParts.push(`机器人: ${dtStatus.botName}`);
+  if (dtStatus.clientId) dtBotParts.push(`ClientID: ${dtStatus.clientId}`);
+  $('dt-bot-meta').textContent = dtBotParts.join(' · ');
+
+  const errMsg = status.lastError || qqStatus.lastError || dtStatus.lastError;
   if (errMsg) {
     showAlert(`连接状态异常: ${errMsg}`, 'error');
   }
@@ -323,12 +408,28 @@ function renderState(state, { hydrateForm = false } = {}) {
       ? qqCfg.allowOpenIds.join(', ')
       : '';
     $('qq-markdownSupport').checked = Boolean(qqCfg.markdownSupport);
+
+    const dtCfg = state?.config?.dingtalk || {};
+    $('dt-enabled').checked = Boolean(dtCfg.enabled);
+    $('dt-clientId').value = dtCfg.clientId || '';
+    $('dt-clientSecret').value = '';
+    $('dt-clientSecret').placeholder = dtCfg.hasClientSecret
+      ? `已保存 (${dtCfg.clientSecretMasked})，留空保持不变`
+      : '输入钉钉 Client Secret';
+    renderModelSelect('dt-defaultModel', models, defaultModelId, dtCfg.defaultModel || '');
+    $('dt-defaultProjectId').value = dtCfg.defaultProjectId || '';
+    $('dt-allowUserIds').value = Array.isArray(dtCfg.allowUserIds)
+      ? dtCfg.allowUserIds.join(', ')
+      : '';
   } else {
     if (models.length > 0 || $('defaultModel').options.length <= 1) {
       renderModelSelect('defaultModel', models, defaultModelId, $('defaultModel').value);
     }
     if (models.length > 0 || $('qq-defaultModel').options.length <= 1) {
       renderModelSelect('qq-defaultModel', models, defaultModelId, $('qq-defaultModel').value);
+    }
+    if (models.length > 0 || $('dt-defaultModel').options.length <= 1) {
+      renderModelSelect('dt-defaultModel', models, defaultModelId, $('dt-defaultModel').value);
     }
   }
 
@@ -392,7 +493,21 @@ function renderState(state, { hydrateForm = false } = {}) {
 
   renderQrState(state?.qr, hydrateForm ? null : state);
   renderQqQrState(state?.qqQr, hydrateForm ? null : state);
-  scheduleNextPoll(state?.qr, state?.qqQr);
+  renderDingtalkQrState(state?.dingtalkQr, hydrateForm ? null : state);
+  scheduleNextPoll(state?.qr, state?.qqQr, state?.dingtalkQr);
+}
+
+function readDingtalkFormConfig() {
+  return {
+    dingtalk: {
+      enabled: $('dt-enabled').checked,
+      clientId: $('dt-clientId').value.trim(),
+      clientSecret: $('dt-clientSecret').value.trim(),
+      defaultModel: $('dt-defaultModel').value.trim(),
+      defaultProjectId: $('dt-defaultProjectId').value.trim(),
+      allowUserIds: $('dt-allowUserIds').value,
+    },
+  };
 }
 
 function readQqFormConfig() {
@@ -570,6 +685,69 @@ $('btn-qq-qr-cancel').addEventListener('click', async () => {
   }
 });
 
+$('dt-config-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('btn-dt-save').disabled = true;
+  try {
+    showAlert('正在保存并重连钉钉机器人...', 'info');
+    const nextState = await requestJson('/api/dingtalk/config', 'POST', readDingtalkFormConfig());
+    renderState(nextState, { hydrateForm: true });
+    if (!nextState?.dingtalkStatus?.lastError) {
+      showAlert('钉钉配置已保存，已应用最新连接状态。', 'success');
+    }
+  } catch (err) {
+    showAlert(`钉钉保存失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-dt-save').disabled = false;
+  }
+});
+
+$('btn-dt-test').addEventListener('click', async () => {
+  $('btn-dt-test').disabled = true;
+  try {
+    showAlert('正在测试钉钉凭证...', 'info');
+    const info = await requestJson('/api/dingtalk/test', 'POST', readDingtalkFormConfig());
+    showAlert(`钉钉凭证有效！Client ID: ${info.clientId || '-'}`, 'success');
+  } catch (err) {
+    showAlert(`钉钉凭证校验失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-dt-test').disabled = false;
+  }
+});
+
+$('btn-dt-disconnect').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/dingtalk/disconnect', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已断开钉钉长连接。', 'success');
+  } catch (err) {
+    showAlert(`断开失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-dt-qr-start').addEventListener('click', async () => {
+  $('btn-dt-qr-start').disabled = true;
+  try {
+    showAlert('正在生成钉钉授权二维码...', 'info');
+    const nextState = await requestJson('/api/dingtalk/qr/start', 'POST', {});
+    showAlert('');
+    renderState(nextState, { hydrateForm: false });
+  } catch (err) {
+    $('btn-dt-qr-start').disabled = false;
+    showAlert(`生成钉钉二维码失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-dt-qr-cancel').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/dingtalk/qr/cancel', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已取消钉钉扫码连接。', 'info');
+  } catch (err) {
+    showAlert(`取消失败: ${err.message}`, 'error');
+  }
+});
+
 $('btn-refresh').addEventListener('click', async () => {
   try {
     await refreshState({ hydrateForm: false });
@@ -595,6 +773,6 @@ void refreshState({ hydrateForm: true }).catch((err) => {
   showAlert(`初始化失败: ${err.message}`, 'error');
 });
 
-scheduleNextPoll(null, null);
+scheduleNextPoll(null, null, null);
 
 })();

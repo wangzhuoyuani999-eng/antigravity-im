@@ -37,11 +37,27 @@ export async function handleCommand({
   const cmd = parseSlashCommand(text);
   if (!cmd) return { handled: false };
 
-  const activeChannel = String(channel || 'feishu').toLowerCase() === 'qq' ? 'qq' : 'feishu';
+  const normalizedChannel = String(channel || 'feishu').toLowerCase();
+  const activeChannel =
+    normalizedChannel === 'qq'
+      ? 'qq'
+      : normalizedChannel === 'dingtalk'
+        ? 'dingtalk'
+        : 'feishu';
   const activeStatus = channelStatus || feishuStatus;
   const channelCfg = config?.[activeChannel] || config?.feishu || {};
-  const channelLabel = activeChannel === 'qq' ? 'QQ 通道' : '飞书通道';
-  const defaultChatTitle = activeChannel === 'qq' ? 'QQ Chat' : 'Feishu Chat';
+  const channelLabel =
+    activeChannel === 'qq'
+      ? 'QQ 通道'
+      : activeChannel === 'dingtalk'
+        ? '钉钉通道'
+        : '飞书通道';
+  const defaultChatTitle =
+    activeChannel === 'qq'
+      ? 'QQ Chat'
+      : activeChannel === 'dingtalk'
+        ? 'DingTalk Chat'
+        : 'Feishu Chat';
 
   const binding = store.get(chatKey);
   const catalog = await getModelCatalog().catch(() => ({ models: [], defaultModelId: '' }));

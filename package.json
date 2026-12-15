@@ -19,6 +19,7 @@
     "@larksuiteoapi/node-sdk": "^1.45.0",
     "@tencent-connect/qqbot-connector": "^1.2.0",
     "@tencent-connect/qqbot-nodejs": "^1.1.0",
+    "dingtalk-stream": "^2.1.6-beta.1",
     "qrcode": "^1.5.4"
   }
 }

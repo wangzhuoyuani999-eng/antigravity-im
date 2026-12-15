@@ -3,7 +3,7 @@
   "args": ["main.mjs"],
   "restart_policy": "always",
   "display_name": "Antigravity IM",
-  "description": "Feishu (Lark) and QQ IM bridge and configuration dashboard for Antigravity.",
+  "description": "Feishu (Lark), QQ, and DingTalk IM bridge and configuration dashboard for Antigravity.",
   "has_web_ui": true,
   "ui_config": {
     "display_name": "Antigravity IM",

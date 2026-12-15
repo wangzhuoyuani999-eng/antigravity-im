@@ -12,6 +12,8 @@ import {
   resolveDataDir,
   saveConfig,
 } from './lib/config.mjs';
+import { createDingtalkChannel } from './lib/dingtalk-channel.mjs';
+import { createDingtalkQrManager } from './lib/dingtalk-qr.mjs';
 import { createFeishuChannel } from './lib/feishu-channel.mjs';
 import { createFeishuQrManager } from './lib/feishu-qr.mjs';
 import { startHookServer } from './lib/hook-server.mjs';
@@ -69,6 +71,7 @@ export async function createBridgeRuntime({
   const agyClient = createAgyClient({ env });
   const feishuChannel = createFeishuChannel({ logger });
   const qqChannel = createQqChannel({ logger });
+  const dingtalkChannel = createDingtalkChannel({ logger });
   const qrManager = createFeishuQrManager({
     logger,
     onComplete: async ({ appId, appSecret, domain, openId, addSelfToAllowlist }) => {
@@ -114,6 +117,20 @@ export async function createBridgeRuntime({
       return { botName: status?.botName || '' };
     },
   });
+  const dingtalkQrManager = createDingtalkQrManager({
+    logger,
+    onComplete: async ({ clientId, clientSecret }) => {
+      config = saveConfig(dataDir, {
+        dingtalk: {
+          enabled: true,
+          clientId,
+          clientSecret,
+        },
+      });
+      const status = await dingtalkChannel.start(config, router.handleIncomingDingtalkMessage);
+      return { botName: status?.botName || '' };
+    },
+  });
 
   let modelCatalogCache = { models: [], defaultModelId: '', fetchedAt: 0 };
 
@@ -156,6 +173,7 @@ export async function createBridgeRuntime({
     agyClient,
     feishuChannel,
     qqChannel,
+    dingtalkChannel,
     getModelCatalog,
     appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || '',
     logger,
@@ -173,12 +191,14 @@ export async function createBridgeRuntime({
       config: maskConfigForUi(config),
       status: feishuChannel.getStatus(),
       qqStatus: qqChannel.getStatus(),
+      dingtalkStatus: dingtalkChannel.getStatus(),
       bindings: store.list(),
       logs: router.getLogs().slice(-50).reverse(),
       models: catalog.models,
       defaultModelId: catalog.defaultModelId,
       qr: qrManager.getState(),
       qqQr: qqQrManager.getState(),
+      dingtalkQr: dingtalkQrManager.getState(),
       runtime: {
         lsAvailable: agyClient.isLsAvailable(),
         dataDir,
@@ -328,6 +348,67 @@ export async function createBridgeRuntime({
         };
       }
 
+      if (pathname === '/api/dingtalk/config' && method === 'POST') {
+        const dtPayload =
+          data?.dingtalk && typeof data.dingtalk === 'object' ? data.dingtalk : data || {};
+        config = saveConfig(dataDir, { dingtalk: dtPayload });
+        await dingtalkChannel.start(config, router.handleIncomingDingtalkMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/dingtalk/test' && method === 'POST') {
+        const dtPayload =
+          data?.dingtalk && typeof data.dingtalk === 'object' ? data.dingtalk : data || {};
+        const candidate = normalizeConfig({ dingtalk: dtPayload }, config);
+        const info = await dingtalkChannel.testConnection(candidate);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(info),
+        };
+      }
+
+      if (pathname === '/api/dingtalk/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await dingtalkChannel.start(config, router.handleIncomingDingtalkMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/dingtalk/disconnect' && method === 'POST') {
+        await dingtalkChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/dingtalk/qr/start' && method === 'POST') {
+        await dingtalkQrManager.start();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/dingtalk/qr/cancel' && method === 'POST') {
+        dingtalkQrManager.cancel();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
       if (pathname === '/api/bindings/delete' && method === 'POST') {
         const chatKey = String(data?.chatKey || '').trim();
         if (!chatKey) {
@@ -368,13 +449,18 @@ export async function createBridgeRuntime({
     if (config?.qq?.enabled && config?.qq?.appId && config?.qq?.appSecret) {
       await qqChannel.start(config, router.handleIncomingQqMessage);
     }
+    if (config?.dingtalk?.enabled && config?.dingtalk?.clientId && config?.dingtalk?.clientSecret) {
+      await dingtalkChannel.start(config, router.handleIncomingDingtalkMessage);
+    }
   }
 
   async function shutdown() {
     qrManager.dispose();
     qqQrManager.dispose();
+    dingtalkQrManager.dispose();
     await feishuChannel.stop();
     await qqChannel.stop();
+    await dingtalkChannel.stop();
     await hookServer.close();
   }
 
@@ -450,6 +536,12 @@ export async function startBridgeServer({ port = Number(process.env.PORT || 3849
       ['/api/qq/disconnect', 'POST'],
       ['/api/qq/qr/start', 'POST'],
       ['/api/qq/qr/cancel', 'POST'],
+      ['/api/dingtalk/config', 'POST'],
+      ['/api/dingtalk/test', 'POST'],
+      ['/api/dingtalk/reconnect', 'POST'],
+      ['/api/dingtalk/disconnect', 'POST'],
+      ['/api/dingtalk/qr/start', 'POST'],
+      ['/api/dingtalk/qr/cancel', 'POST'],
       ['/api/bindings/delete', 'POST'],
     ];
 

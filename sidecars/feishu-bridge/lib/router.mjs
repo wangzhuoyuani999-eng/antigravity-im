@@ -30,6 +30,7 @@ export function createRouter({
   agyClient,
   feishuChannel,
   qqChannel = null,
+  dingtalkChannel = null,
   getModelCatalog = async () => ({ models: [], defaultModelId: '' }),
   appDataDir = '',
   pollIntervalMs = 2500,
@@ -98,6 +99,11 @@ export function createRouter({
             turn.replyTarget,
             '任务已结束，但未能从本地 transcript 中读取到助手文本回复。'
           );
+        } else if (turn.platform === 'dingtalk') {
+          await dingtalkChannel?.replyMarkdown?.(turn.sessionWebhook, {
+            title: 'Antigravity 已完成',
+            text: '任务已结束，但未能从本地 transcript 中读取到助手文本回复。',
+          });
         } else {
           await feishuChannel.patchCard(
             turn.cardMessageId,
@@ -136,6 +142,25 @@ export function createRouter({
           }
         }
         addLog('info', 'Delivered reply to QQ', {
+          chatKey: turn.chatKey,
+          conversationId: turn.conversationId,
+          chunks: chunks.length,
+        });
+        turn.resolve();
+        return;
+      }
+
+      if (turn.platform === 'dingtalk') {
+        const chunks = chunkMarkdown(reply.content, 4000);
+        for (let i = 0; i < chunks.length; i++) {
+          const title =
+            chunks.length > 1 ? `Antigravity 回复 (${i + 1}/${chunks.length})` : 'Antigravity 回复';
+          await dingtalkChannel.replyMarkdown(turn.sessionWebhook, {
+            title,
+            text: chunks[i],
+          });
+        }
+        addLog('info', 'Delivered reply to DingTalk', {
           chatKey: turn.chatKey,
           conversationId: turn.conversationId,
           chunks: chunks.length,
@@ -190,6 +215,11 @@ export function createRouter({
             turn.replyTarget,
             `回复发送失败: ${err instanceof Error ? err.message : String(err)}`
           );
+        } else if (turn.platform === 'dingtalk') {
+          await dingtalkChannel?.replyMarkdown?.(turn.sessionWebhook, {
+            title: '回复发送失败',
+            text: err instanceof Error ? err.message : String(err),
+          });
         } else {
           await feishuChannel.patchCard(
             turn.cardMessageId,
@@ -218,6 +248,11 @@ export function createRouter({
     try {
       if (turn.platform === 'qq') {
         await qqChannel?.replyText?.(turn.replyTarget, `❌ Antigravity 处理失败: ${errorMessage}`);
+      } else if (turn.platform === 'dingtalk') {
+        await dingtalkChannel?.replyMarkdown?.(turn.sessionWebhook, {
+          title: 'Antigravity 处理失败',
+          text: `❌ **Antigravity 处理失败**\n\n${errorMessage}`,
+        });
       } else {
         await feishuChannel.patchCard(
           turn.cardMessageId,
@@ -369,7 +404,7 @@ export function createRouter({
       if (toolName) {
         turn.tools.push(toolName);
       }
-      if (turn.platform === 'qq') {
+      if (turn.platform === 'qq' || turn.platform === 'dingtalk') {
         return;
       }
       const now = Date.now();
@@ -694,9 +729,210 @@ export function createRouter({
     await nextTask;
   }
 
+  async function executeDingtalkTurn({ chatKey, evt, text }) {
+    if (!dingtalkChannel) return;
+    const config = getConfig();
+    const dtCfg = config?.dingtalk || {};
+    const binding = store.get(chatKey);
+    const catalogDefault =
+      !binding?.model && !dtCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || dtCfg.defaultModel || catalogDefault || 'flash';
+
+    try {
+      await dingtalkChannel.replyText(evt.sessionWebhook, '⏳ Antigravity 思考中...');
+    } catch {
+      // Best-effort ack
+    }
+
+    let conversationId = binding?.conversationId || '';
+    let baselineStepIndex = -1;
+
+    try {
+      if (conversationId) {
+        const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+        baselineStepIndex = readLatestStepIndex(paths);
+        await agyClient.sendUserMessage({
+          conversationId,
+          content: text,
+          model,
+        });
+      } else {
+        const created = await agyClient.createConversation({
+          prompt: text,
+          title: makeTitleFromPrompt(text, 'DingTalk'),
+          model,
+          projectId: dtCfg.defaultProjectId || '',
+          tags: ['antigravity-im', 'dingtalk'],
+        });
+        conversationId = created.conversationId;
+        store.set(chatKey, {
+          conversationId,
+          title: makeTitleFromPrompt(text, 'DingTalk'),
+          model,
+          messageCount: 0,
+        });
+      }
+    } catch (err) {
+      addLog('error', `Failed to dispatch DingTalk message to Antigravity: ${err?.message || err}`, {
+        chatKey,
+        conversationId,
+      });
+      try {
+        await dingtalkChannel.replyMarkdown(evt.sessionWebhook, {
+          title: '发送给 Antigravity 失败',
+          text: err instanceof Error ? err.message : String(err),
+        });
+      } catch {
+        // Ignore error reply failure
+      }
+      return;
+    }
+
+    addLog('info', 'Dispatched DingTalk prompt to Antigravity', { chatKey, conversationId });
+
+    await new Promise((resolve) => {
+      const turn = {
+        platform: 'dingtalk',
+        chatKey,
+        chatId: evt.chatId,
+        sessionWebhook: evt.sessionWebhook,
+        conversationId,
+        cardMessageId: '',
+        baselineStepIndex,
+        tools: [],
+        lastProgressAt: 0,
+        settled: false,
+        resolve,
+        pollTimer: null,
+        timeoutTimer: null,
+      };
+
+      activeTurns.set(conversationId, turn);
+
+      const timeoutMs = Number(dtCfg.turnTimeoutMs) || 600000;
+      turn.timeoutTimer = setTimeout(() => {
+        void failTurn(turn, `等待 Antigravity 回复超时（>${Math.round(timeoutMs / 1000)}s）。`);
+      }, timeoutMs);
+      turn.timeoutTimer.unref?.();
+
+      turn.pollTimer = setInterval(async () => {
+        if (turn.settled) return;
+        try {
+          if (agyClient.isLsAvailable()) {
+            const conv = await agyClient.getConversation(conversationId);
+            if (conv?.state?.runState === 'RUN_STATE_IDLE') {
+              const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+              const reply = await extractLatestAssistantReply(paths, {
+                afterStepIndex: turn.baselineStepIndex,
+                retryCount: 1,
+                retryDelayMs: 0,
+              });
+              if (reply?.content) {
+                void finalizeTurn(turn, '');
+              }
+            }
+          }
+        } catch {
+          // Poller is best-effort fallback
+        }
+      }, pollIntervalMs);
+      turn.pollTimer.unref?.();
+    });
+  }
+
+  async function handleIncomingDingtalkMessage(evt) {
+    if (!evt || !dingtalkChannel) return;
+    const config = getConfig();
+    const dtCfg = config?.dingtalk || {};
+    const status = dingtalkChannel.getStatus();
+
+    const allowList = Array.isArray(dtCfg.allowUserIds) ? dtCfg.allowUserIds : [];
+    if (allowList.length > 0 && !allowList.includes(evt.senderId)) {
+      addLog('warn', `Blocked unauthorized DingTalk sender ${evt.senderId}`, {
+        chatId: evt.chatId,
+      });
+      try {
+        await dingtalkChannel.replyText(
+          evt.sessionWebhook,
+          `未授权访问：你的用户 ID (${evt.senderId || 'unknown'}) 不在允许列表中，请在 Antigravity IM 设置面板中添加。`
+        );
+      } catch {
+        // Ignore unauthorized reply error
+      }
+      return;
+    }
+
+    const text = String(evt.text || '').trim();
+    if (!text) return;
+
+    const chatKey = makeChatKey({
+      channel: 'dingtalk',
+      chatId: `${evt.chatType || 'p2p'}:${evt.chatId}`,
+    });
+
+    const cmdResult = await handleCommand({
+      text,
+      chatKey,
+      store,
+      agyClient,
+      config,
+      channel: 'dingtalk',
+      channelStatus: status,
+      feishuStatus: feishuChannel.getStatus(),
+      sessionCache,
+      getModelCatalog,
+      modelCache,
+    });
+
+    if (cmdResult.handled) {
+      addLog('info', `Executed command in ${chatKey}`, { command: text.split(/\s+/)[0] });
+      const title = String(cmdResult.card?.header?.title?.content || 'Antigravity IM');
+      const replyBody = cmdResult.text || cardToPlainText(cmdResult.card);
+      if (replyBody) {
+        await dingtalkChannel.replyMarkdown(evt.sessionWebhook, {
+          title,
+          text: replyBody,
+        });
+      }
+      return;
+    }
+
+    const activeCount = inFlightCounts.get(chatKey) || 0;
+    if (activeCount > 0) {
+      try {
+        await dingtalkChannel.replyText(
+          evt.sessionWebhook,
+          '⏳ 当前会话上一条任务仍在处理中，已加入排队等待执行...'
+        );
+      } catch {
+        // Best-effort queue notice
+      }
+    }
+
+    inFlightCounts.set(chatKey, activeCount + 1);
+    const prevQueue = chatQueues.get(chatKey) || Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => executeDingtalkTurn({ chatKey, evt, text }))
+      .finally(() => {
+        const remaining = (inFlightCounts.get(chatKey) || 1) - 1;
+        if (remaining <= 0) {
+          inFlightCounts.delete(chatKey);
+        } else {
+          inFlightCounts.set(chatKey, remaining);
+        }
+      });
+
+    chatQueues.set(chatKey, nextTask);
+    await nextTask;
+  }
+
   return {
     handleIncomingMessage,
     handleIncomingQqMessage,
+    handleIncomingDingtalkMessage,
     onHookEvent,
     getLogs() {
       return [...logs];

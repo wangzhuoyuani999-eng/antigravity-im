@@ -27,6 +27,15 @@ export const DEFAULT_CONFIG = Object.freeze({
     defaultProjectId: '',
     turnTimeoutMs: 600000,
   },
+  dingtalk: {
+    enabled: false,
+    clientId: '',
+    clientSecret: '',
+    allowUserIds: [],
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
 });
 
 export function resolveDataDir(env = process.env, homeDir = homedir()) {
@@ -174,19 +183,62 @@ function normalizeQqSection(raw = {}, base = DEFAULT_CONFIG.qq) {
   };
 }
 
+function normalizeDingtalkSection(raw = {}, base = DEFAULT_CONFIG.dingtalk) {
+  let clientSecret = base.clientSecret || '';
+  if (raw?.clearClientSecret === true) {
+    clientSecret = '';
+  } else if (typeof raw?.clientSecret === 'string') {
+    const candidate = raw.clientSecret.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      clientSecret = candidate;
+    }
+  }
+
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    clientId:
+      typeof raw?.clientId === 'string'
+        ? raw.clientId.trim()
+        : String(base.clientId || '').trim(),
+    clientSecret,
+    allowUserIds:
+      raw?.allowUserIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowUserIds)
+        : normalizeAllowOpenIds(base.allowUserIds),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
 export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const baseFeishu = existing?.feishu ?? DEFAULT_CONFIG.feishu;
   const baseQq = existing?.qq ?? DEFAULT_CONFIG.qq;
+  const baseDingtalk = existing?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
   const hasFeishuKey = Boolean(incoming?.feishu && typeof incoming.feishu === 'object');
   const hasQqKey = Boolean(incoming?.qq && typeof incoming.qq === 'object');
-  const isFlatFeishu = !hasFeishuKey && !hasQqKey;
+  const hasDingtalkKey = Boolean(incoming?.dingtalk && typeof incoming.dingtalk === 'object');
+  const isFlatFeishu = !hasFeishuKey && !hasQqKey && !hasDingtalkKey;
 
   const rawFeishu = hasFeishuKey ? incoming.feishu : isFlatFeishu ? incoming : {};
   const rawQq = hasQqKey ? incoming.qq : {};
+  const rawDingtalk = hasDingtalkKey ? incoming.dingtalk : {};
 
   return {
     feishu: normalizeFeishuSection(rawFeishu, baseFeishu),
     qq: normalizeQqSection(rawQq, baseQq),
+    dingtalk: normalizeDingtalkSection(rawDingtalk, baseDingtalk),
   };
 }
 
@@ -212,6 +264,7 @@ export function maskSecret(secret) {
 export function maskConfigForUi(config) {
   const feishu = config?.feishu ?? DEFAULT_CONFIG.feishu;
   const qq = config?.qq ?? DEFAULT_CONFIG.qq;
+  const dingtalk = config?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
   return {
     feishu: {
       ...feishu,
@@ -224,6 +277,12 @@ export function maskConfigForUi(config) {
       appSecret: '',
       hasAppSecret: Boolean(qq.appSecret),
       appSecretMasked: maskSecret(qq.appSecret),
+    },
+    dingtalk: {
+      ...dingtalk,
+      clientSecret: '',
+      hasClientSecret: Boolean(dingtalk.clientSecret),
+      clientSecretMasked: maskSecret(dingtalk.clientSecret),
     },
   };
 }
