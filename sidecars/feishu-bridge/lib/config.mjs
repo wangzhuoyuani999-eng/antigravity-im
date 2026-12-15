@@ -36,6 +36,17 @@ export const DEFAULT_CONFIG = Object.freeze({
     defaultProjectId: '',
     turnTimeoutMs: 600000,
   },
+  wechat: {
+    enabled: false,
+    baseUrl: 'https://ilinkai.weixin.qq.com/',
+    botToken: '',
+    botId: '',
+    userId: '',
+    allowUserIds: [],
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
 });
 
 export function resolveDataDir(env = process.env, homeDir = homedir()) {
@@ -222,23 +233,78 @@ function normalizeDingtalkSection(raw = {}, base = DEFAULT_CONFIG.dingtalk) {
   };
 }
 
+function normalizeWechatBaseUrlConfig(rawUrl, fallback = 'https://ilinkai.weixin.qq.com/') {
+  const clean = String(rawUrl ?? '').trim();
+  const baseFallback = String(fallback || 'https://ilinkai.weixin.qq.com/').trim() || 'https://ilinkai.weixin.qq.com/';
+  if (!clean) {
+    return baseFallback.endsWith('/') ? baseFallback : `${baseFallback}/`;
+  }
+  const withScheme = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+  return withScheme.endsWith('/') ? withScheme : `${withScheme}/`;
+}
+
+function normalizeWechatSection(raw = {}, base = DEFAULT_CONFIG.wechat) {
+  let botToken = base.botToken || '';
+  if (raw?.clearBotToken === true) {
+    botToken = '';
+  } else if (typeof raw?.botToken === 'string') {
+    const candidate = raw.botToken.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      botToken = candidate;
+    }
+  }
+
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    baseUrl: normalizeWechatBaseUrlConfig(
+      raw?.baseUrl !== undefined ? raw.baseUrl : base.baseUrl,
+      base.baseUrl || DEFAULT_CONFIG.wechat.baseUrl
+    ),
+    botToken,
+    botId: typeof raw?.botId === 'string' ? raw.botId.trim() : String(base.botId || '').trim(),
+    userId: typeof raw?.userId === 'string' ? raw.userId.trim() : String(base.userId || '').trim(),
+    allowUserIds:
+      raw?.allowUserIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowUserIds)
+        : normalizeAllowOpenIds(base.allowUserIds),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
 export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const baseFeishu = existing?.feishu ?? DEFAULT_CONFIG.feishu;
   const baseQq = existing?.qq ?? DEFAULT_CONFIG.qq;
   const baseDingtalk = existing?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
+  const baseWechat = existing?.wechat ?? DEFAULT_CONFIG.wechat;
   const hasFeishuKey = Boolean(incoming?.feishu && typeof incoming.feishu === 'object');
   const hasQqKey = Boolean(incoming?.qq && typeof incoming.qq === 'object');
   const hasDingtalkKey = Boolean(incoming?.dingtalk && typeof incoming.dingtalk === 'object');
-  const isFlatFeishu = !hasFeishuKey && !hasQqKey && !hasDingtalkKey;
+  const hasWechatKey = Boolean(incoming?.wechat && typeof incoming.wechat === 'object');
+  const isFlatFeishu = !hasFeishuKey && !hasQqKey && !hasDingtalkKey && !hasWechatKey;
 
   const rawFeishu = hasFeishuKey ? incoming.feishu : isFlatFeishu ? incoming : {};
   const rawQq = hasQqKey ? incoming.qq : {};
   const rawDingtalk = hasDingtalkKey ? incoming.dingtalk : {};
+  const rawWechat = hasWechatKey ? incoming.wechat : {};
 
   return {
     feishu: normalizeFeishuSection(rawFeishu, baseFeishu),
     qq: normalizeQqSection(rawQq, baseQq),
     dingtalk: normalizeDingtalkSection(rawDingtalk, baseDingtalk),
+    wechat: normalizeWechatSection(rawWechat, baseWechat),
   };
 }
 
@@ -265,6 +331,7 @@ export function maskConfigForUi(config) {
   const feishu = config?.feishu ?? DEFAULT_CONFIG.feishu;
   const qq = config?.qq ?? DEFAULT_CONFIG.qq;
   const dingtalk = config?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
+  const wechat = config?.wechat ?? DEFAULT_CONFIG.wechat;
   return {
     feishu: {
       ...feishu,
@@ -283,6 +350,12 @@ export function maskConfigForUi(config) {
       clientSecret: '',
       hasClientSecret: Boolean(dingtalk.clientSecret),
       clientSecretMasked: maskSecret(dingtalk.clientSecret),
+    },
+    wechat: {
+      ...wechat,
+      botToken: '',
+      hasBotToken: Boolean(wechat.botToken),
+      botTokenMasked: maskSecret(wechat.botToken),
     },
   };
 }

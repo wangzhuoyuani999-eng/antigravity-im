@@ -21,6 +21,8 @@ import { createQqChannel } from './lib/qq-channel.mjs';
 import { createQqQrManager } from './lib/qq-qr.mjs';
 import { createRouter } from './lib/router.mjs';
 import { BindingStore } from './lib/store.mjs';
+import { createWechatChannel } from './lib/wechat-channel.mjs';
+import { createWechatQrManager } from './lib/wechat-qr.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
@@ -72,6 +74,7 @@ export async function createBridgeRuntime({
   const feishuChannel = createFeishuChannel({ logger });
   const qqChannel = createQqChannel({ logger });
   const dingtalkChannel = createDingtalkChannel({ logger });
+  const wechatChannel = createWechatChannel({ logger });
   const qrManager = createFeishuQrManager({
     logger,
     onComplete: async ({ appId, appSecret, domain, openId, addSelfToAllowlist }) => {
@@ -131,6 +134,30 @@ export async function createBridgeRuntime({
       return { botName: status?.botName || '' };
     },
   });
+  const wechatQrManager = createWechatQrManager({
+    logger,
+    onComplete: async ({ botToken, botId, userId, baseUrl, addSelfToAllowlist }) => {
+      let updatedAllowUserIds;
+      if (addSelfToAllowlist && userId) {
+        updatedAllowUserIds = normalizeAllowOpenIds([
+          ...(config?.wechat?.allowUserIds || []),
+          userId,
+        ]);
+      }
+      config = saveConfig(dataDir, {
+        wechat: {
+          enabled: true,
+          botToken,
+          botId,
+          userId,
+          baseUrl,
+          ...(updatedAllowUserIds ? { allowUserIds: updatedAllowUserIds } : {}),
+        },
+      });
+      const status = await wechatChannel.start(config, router.handleIncomingWechatMessage);
+      return { botName: status?.botName || botId || '' };
+    },
+  });
 
   let modelCatalogCache = { models: [], defaultModelId: '', fetchedAt: 0 };
 
@@ -174,6 +201,7 @@ export async function createBridgeRuntime({
     feishuChannel,
     qqChannel,
     dingtalkChannel,
+    wechatChannel,
     getModelCatalog,
     appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || '',
     logger,
@@ -192,6 +220,7 @@ export async function createBridgeRuntime({
       status: feishuChannel.getStatus(),
       qqStatus: qqChannel.getStatus(),
       dingtalkStatus: dingtalkChannel.getStatus(),
+      wechatStatus: wechatChannel.getStatus(),
       bindings: store.list(),
       logs: router.getLogs().slice(-50).reverse(),
       models: catalog.models,
@@ -199,6 +228,7 @@ export async function createBridgeRuntime({
       qr: qrManager.getState(),
       qqQr: qqQrManager.getState(),
       dingtalkQr: dingtalkQrManager.getState(),
+      wechatQr: wechatQrManager.getState(),
       runtime: {
         lsAvailable: agyClient.isLsAvailable(),
         dataDir,
@@ -409,6 +439,70 @@ export async function createBridgeRuntime({
         };
       }
 
+      if (pathname === '/api/wechat/config' && method === 'POST') {
+        const wxPayload =
+          data?.wechat && typeof data.wechat === 'object' ? data.wechat : data || {};
+        config = saveConfig(dataDir, { wechat: wxPayload });
+        await wechatChannel.start(config, router.handleIncomingWechatMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wechat/test' && method === 'POST') {
+        const wxPayload =
+          data?.wechat && typeof data.wechat === 'object' ? data.wechat : data || {};
+        const candidate = normalizeConfig({ wechat: wxPayload }, config);
+        const info = await wechatChannel.testConnection(candidate);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(info),
+        };
+      }
+
+      if (pathname === '/api/wechat/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await wechatChannel.start(config, router.handleIncomingWechatMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wechat/disconnect' && method === 'POST') {
+        await wechatChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wechat/qr/start' && method === 'POST') {
+        await wechatQrManager.start({
+          addSelfToAllowlist: Boolean(data?.addSelfToAllowlist),
+          localTokens: config?.wechat?.botToken ? [config.wechat.botToken] : [],
+        });
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/wechat/qr/cancel' && method === 'POST') {
+        wechatQrManager.cancel();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
       if (pathname === '/api/bindings/delete' && method === 'POST') {
         const chatKey = String(data?.chatKey || '').trim();
         if (!chatKey) {
@@ -452,15 +546,20 @@ export async function createBridgeRuntime({
     if (config?.dingtalk?.enabled && config?.dingtalk?.clientId && config?.dingtalk?.clientSecret) {
       await dingtalkChannel.start(config, router.handleIncomingDingtalkMessage);
     }
+    if (config?.wechat?.enabled && config?.wechat?.botToken) {
+      await wechatChannel.start(config, router.handleIncomingWechatMessage);
+    }
   }
 
   async function shutdown() {
     qrManager.dispose();
     qqQrManager.dispose();
     dingtalkQrManager.dispose();
+    wechatQrManager.dispose();
     await feishuChannel.stop();
     await qqChannel.stop();
     await dingtalkChannel.stop();
+    await wechatChannel.stop();
     await hookServer.close();
   }
 
@@ -542,6 +641,12 @@ export async function startBridgeServer({ port = Number(process.env.PORT || 3849
       ['/api/dingtalk/disconnect', 'POST'],
       ['/api/dingtalk/qr/start', 'POST'],
       ['/api/dingtalk/qr/cancel', 'POST'],
+      ['/api/wechat/config', 'POST'],
+      ['/api/wechat/test', 'POST'],
+      ['/api/wechat/reconnect', 'POST'],
+      ['/api/wechat/disconnect', 'POST'],
+      ['/api/wechat/qr/start', 'POST'],
+      ['/api/wechat/qr/cancel', 'POST'],
       ['/api/bindings/delete', 'POST'],
     ];
 

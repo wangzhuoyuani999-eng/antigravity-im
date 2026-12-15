@@ -93,7 +93,7 @@ function renderModelSelect(selectId, models = [], defaultModelId = '', selectedV
   select.value = prevValue;
 }
 
-const QR_ACTIVE_STATES = new Set(['starting', 'waiting', 'domain_switched', 'connecting']);
+const QR_ACTIVE_STATES = new Set(['starting', 'waiting', 'scanned', 'domain_switched', 'connecting']);
 let lastRenderedQrKey = '';
 let lastHandledQrSuccessId = '';
 let lastHandledQrErrorKey = '';
@@ -103,17 +103,99 @@ let lastHandledQqQrErrorKey = '';
 let lastRenderedDtQrKey = '';
 let lastHandledDtQrSuccessId = '';
 let lastHandledDtQrErrorKey = '';
+let lastRenderedWxQrKey = '';
+let lastHandledWxQrSuccessId = '';
+let lastHandledWxQrErrorKey = '';
 let pollTimerId = null;
 let currentPollIntervalMs = 5000;
 
 function setActiveTab(tab) {
-  const target = tab === 'qq' ? 'qq' : tab === 'dingtalk' ? 'dingtalk' : 'feishu';
+  const target =
+    tab === 'qq'
+      ? 'qq'
+      : tab === 'dingtalk'
+        ? 'dingtalk'
+        : tab === 'wechat'
+          ? 'wechat'
+          : 'feishu';
   document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
   });
   $('panel-feishu').classList.toggle('hidden', target !== 'feishu');
   $('panel-qq').classList.toggle('hidden', target !== 'qq');
   $('panel-dingtalk').classList.toggle('hidden', target !== 'dingtalk');
+  $('panel-wechat').classList.toggle('hidden', target !== 'wechat');
+}
+
+function renderWechatQrState(qr, fullState) {
+  const panel = $('wx-qr-panel');
+  const svgBox = $('wx-qr-svg-box');
+  const statusEl = $('wx-qr-status-text');
+  const linkEl = $('wx-qr-open-link');
+  const cancelBtn = $('btn-wx-qr-cancel');
+  const startBtn = $('btn-wx-qr-start');
+
+  if (!qr || qr.state === 'idle' || qr.state === 'cancelled') {
+    panel.classList.add('hidden');
+    cancelBtn.classList.add('hidden');
+    startBtn.disabled = false;
+    lastRenderedWxQrKey = '';
+    svgBox.innerHTML = '';
+    return;
+  }
+
+  const isActive = QR_ACTIVE_STATES.has(qr.state);
+  cancelBtn.classList.toggle('hidden', !isActive);
+  startBtn.disabled = qr.state === 'starting' || qr.state === 'connecting';
+
+  if (qr.qrSvg) {
+    panel.classList.remove('hidden');
+    const renderKey = `${qr.sessionId}:${qr.qrSvg.length}`;
+    if (lastRenderedWxQrKey !== renderKey) {
+      svgBox.innerHTML = qr.qrSvg;
+      lastRenderedWxQrKey = renderKey;
+    }
+    if (qr.url) {
+      linkEl.href = qr.url;
+      linkEl.classList.remove('hidden');
+    } else {
+      linkEl.classList.add('hidden');
+    }
+
+    const remainSec = qr.expiresAt
+      ? Math.max(0, Math.ceil((qr.expiresAt - Date.now()) / 1000))
+      : 0;
+    const prefix =
+      qr.state === 'connecting'
+        ? '授权成功，正在保存凭证并启动微信长轮询...'
+        : qr.state === 'scanned'
+          ? '已扫码，请在手机微信上点击确认授权'
+          : '请使用手机微信扫码确认授权';
+    statusEl.textContent =
+      remainSec > 0 && qr.state !== 'connecting'
+        ? `${prefix}（剩余 ${remainSec}s）`
+        : prefix;
+    return;
+  }
+
+  panel.classList.add('hidden');
+  svgBox.innerHTML = '';
+  lastRenderedWxQrKey = '';
+
+  if (qr.state === 'success' && qr.sessionId && qr.sessionId !== lastHandledWxQrSuccessId) {
+    lastHandledWxQrSuccessId = qr.sessionId;
+    const botLabel = qr.result?.botName ? `「${qr.result.botName}」` : '';
+    showAlert(`微信扫码授权成功！已自动保存凭证并连接机器人${botLabel}。`, 'success');
+    if (fullState) {
+      renderState(fullState, { hydrateForm: true });
+    }
+  } else if (qr.state === 'expired' || qr.state === 'error') {
+    const errKey = `${qr.sessionId}:${qr.state}:${qr.error || ''}`;
+    if (errKey !== lastHandledWxQrErrorKey) {
+      lastHandledWxQrErrorKey = errKey;
+      showAlert(qr.error || '微信扫码授权失败，请重试。', 'error');
+    }
+  }
 }
 
 function renderDingtalkQrState(qr, fullState) {
@@ -324,11 +406,12 @@ function renderQrState(qr, fullState) {
   }
 }
 
-function scheduleNextPoll(feishuQr, qqQr, dingtalkQr) {
+function scheduleNextPoll(feishuQr, qqQr, dingtalkQr, wechatQr) {
   const active =
     (feishuQr && QR_ACTIVE_STATES.has(feishuQr.state)) ||
     (qqQr && QR_ACTIVE_STATES.has(qqQr.state)) ||
-    (dingtalkQr && QR_ACTIVE_STATES.has(dingtalkQr.state));
+    (dingtalkQr && QR_ACTIVE_STATES.has(dingtalkQr.state)) ||
+    (wechatQr && QR_ACTIVE_STATES.has(wechatQr.state));
   const targetMs = active ? 2000 : 5000;
   if (pollTimerId && currentPollIntervalMs === targetMs) return;
   if (pollTimerId) clearInterval(pollTimerId);
@@ -357,6 +440,12 @@ function renderState(state, { hydrateForm = false } = {}) {
   dtBadge.className = `badge badge-${dtStatusKey}`;
   dtBadge.textContent = `钉钉: ${STATE_LABEL[dtStatusKey] || dtStatusKey}`;
 
+  const wxStatus = state?.wechatStatus || {};
+  const wxBadge = $('wx-status-badge');
+  const wxStatusKey = wxStatus.state || 'stopped';
+  wxBadge.className = `badge badge-${wxStatusKey}`;
+  wxBadge.textContent = `微信: ${STATE_LABEL[wxStatusKey] || wxStatusKey}`;
+
   const botParts = [];
   if (status.botName) botParts.push(`机器人: ${status.botName}`);
   if (status.botOpenId) botParts.push(`OpenID: ${status.botOpenId}`);
@@ -372,7 +461,12 @@ function renderState(state, { hydrateForm = false } = {}) {
   if (dtStatus.clientId) dtBotParts.push(`ClientID: ${dtStatus.clientId}`);
   $('dt-bot-meta').textContent = dtBotParts.join(' · ');
 
-  const errMsg = status.lastError || qqStatus.lastError || dtStatus.lastError;
+  const wxBotParts = [];
+  if (wxStatus.botId) wxBotParts.push(`BotID: ${wxStatus.botId}`);
+  if (wxStatus.userId) wxBotParts.push(`UserID: ${wxStatus.userId}`);
+  $('wx-bot-meta').textContent = wxBotParts.join(' · ');
+
+  const errMsg = status.lastError || qqStatus.lastError || dtStatus.lastError || wxStatus.lastError;
   if (errMsg) {
     showAlert(`连接状态异常: ${errMsg}`, 'error');
   }
@@ -421,6 +515,19 @@ function renderState(state, { hydrateForm = false } = {}) {
     $('dt-allowUserIds').value = Array.isArray(dtCfg.allowUserIds)
       ? dtCfg.allowUserIds.join(', ')
       : '';
+
+    const wxCfg = state?.config?.wechat || {};
+    $('wx-enabled').checked = Boolean(wxCfg.enabled);
+    $('wx-botId').value = wxCfg.botId || '';
+    $('wx-botToken').value = '';
+    $('wx-botToken').placeholder = wxCfg.hasBotToken
+      ? `已保存 (${wxCfg.botTokenMasked})，留空保持不变`
+      : '输入微信 Bot Token';
+    renderModelSelect('wx-defaultModel', models, defaultModelId, wxCfg.defaultModel || '');
+    $('wx-defaultProjectId').value = wxCfg.defaultProjectId || '';
+    $('wx-allowUserIds').value = Array.isArray(wxCfg.allowUserIds)
+      ? wxCfg.allowUserIds.join(', ')
+      : '';
   } else {
     if (models.length > 0 || $('defaultModel').options.length <= 1) {
       renderModelSelect('defaultModel', models, defaultModelId, $('defaultModel').value);
@@ -430,6 +537,9 @@ function renderState(state, { hydrateForm = false } = {}) {
     }
     if (models.length > 0 || $('dt-defaultModel').options.length <= 1) {
       renderModelSelect('dt-defaultModel', models, defaultModelId, $('dt-defaultModel').value);
+    }
+    if (models.length > 0 || $('wx-defaultModel').options.length <= 1) {
+      renderModelSelect('wx-defaultModel', models, defaultModelId, $('wx-defaultModel').value);
     }
   }
 
@@ -494,7 +604,21 @@ function renderState(state, { hydrateForm = false } = {}) {
   renderQrState(state?.qr, hydrateForm ? null : state);
   renderQqQrState(state?.qqQr, hydrateForm ? null : state);
   renderDingtalkQrState(state?.dingtalkQr, hydrateForm ? null : state);
-  scheduleNextPoll(state?.qr, state?.qqQr, state?.dingtalkQr);
+  renderWechatQrState(state?.wechatQr, hydrateForm ? null : state);
+  scheduleNextPoll(state?.qr, state?.qqQr, state?.dingtalkQr, state?.wechatQr);
+}
+
+function readWechatFormConfig() {
+  return {
+    wechat: {
+      enabled: $('wx-enabled').checked,
+      botId: $('wx-botId').value.trim(),
+      botToken: $('wx-botToken').value.trim(),
+      defaultModel: $('wx-defaultModel').value.trim(),
+      defaultProjectId: $('wx-defaultProjectId').value.trim(),
+      allowUserIds: $('wx-allowUserIds').value,
+    },
+  };
 }
 
 function readDingtalkFormConfig() {
@@ -748,6 +872,71 @@ $('btn-dt-qr-cancel').addEventListener('click', async () => {
   }
 });
 
+$('wx-config-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('btn-wx-save').disabled = true;
+  try {
+    showAlert('正在保存并重连微信机器人...', 'info');
+    const nextState = await requestJson('/api/wechat/config', 'POST', readWechatFormConfig());
+    renderState(nextState, { hydrateForm: true });
+    if (!nextState?.wechatStatus?.lastError) {
+      showAlert('微信配置已保存，已应用最新连接状态。', 'success');
+    }
+  } catch (err) {
+    showAlert(`微信保存失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-wx-save').disabled = false;
+  }
+});
+
+$('btn-wx-test').addEventListener('click', async () => {
+  $('btn-wx-test').disabled = true;
+  try {
+    showAlert('正在测试微信凭证...', 'info');
+    const info = await requestJson('/api/wechat/test', 'POST', readWechatFormConfig());
+    showAlert(`微信凭证有效！BotID: ${info.botId || info.botName || '-'}`, 'success');
+  } catch (err) {
+    showAlert(`微信凭证校验失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-wx-test').disabled = false;
+  }
+});
+
+$('btn-wx-disconnect').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/wechat/disconnect', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已断开微信长轮询连接。', 'success');
+  } catch (err) {
+    showAlert(`断开失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-wx-qr-start').addEventListener('click', async () => {
+  $('btn-wx-qr-start').disabled = true;
+  try {
+    showAlert('正在生成微信授权二维码...', 'info');
+    const nextState = await requestJson('/api/wechat/qr/start', 'POST', {
+      addSelfToAllowlist: $('wx-qr-allow-self').checked,
+    });
+    showAlert('');
+    renderState(nextState, { hydrateForm: false });
+  } catch (err) {
+    $('btn-wx-qr-start').disabled = false;
+    showAlert(`生成微信二维码失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-wx-qr-cancel').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/wechat/qr/cancel', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已取消微信扫码连接。', 'info');
+  } catch (err) {
+    showAlert(`取消失败: ${err.message}`, 'error');
+  }
+});
+
 $('btn-refresh').addEventListener('click', async () => {
   try {
     await refreshState({ hydrateForm: false });
@@ -773,6 +962,6 @@ void refreshState({ hydrateForm: true }).catch((err) => {
   showAlert(`初始化失败: ${err.message}`, 'error');
 });
 
-scheduleNextPoll(null, null, null);
+scheduleNextPoll(null, null, null, null);
 
 })();

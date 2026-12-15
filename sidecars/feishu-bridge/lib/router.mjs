@@ -31,6 +31,7 @@ export function createRouter({
   feishuChannel,
   qqChannel = null,
   dingtalkChannel = null,
+  wechatChannel = null,
   getModelCatalog = async () => ({ models: [], defaultModelId: '' }),
   appDataDir = '',
   pollIntervalMs = 2500,
@@ -104,6 +105,12 @@ export function createRouter({
             title: 'Antigravity 已完成',
             text: '任务已结束，但未能从本地 transcript 中读取到助手文本回复。',
           });
+        } else if (turn.platform === 'wechat') {
+          await wechatChannel?.replyText?.(
+            turn.toUserId,
+            '任务已结束，但未能从本地 transcript 中读取到助手文本回复。',
+            turn.contextToken
+          );
         } else {
           await feishuChannel.patchCard(
             turn.cardMessageId,
@@ -169,6 +176,22 @@ export function createRouter({
         return;
       }
 
+      if (turn.platform === 'wechat') {
+        const chunks = chunkMarkdown(reply.content, 1600);
+        for (let i = 0; i < chunks.length; i++) {
+          const textChunk =
+            chunks.length > 1 ? `[${i + 1}/${chunks.length}]\n${chunks[i]}` : chunks[i];
+          await wechatChannel.replyText(turn.toUserId, textChunk, turn.contextToken);
+        }
+        addLog('info', 'Delivered reply to WeChat', {
+          chatKey: turn.chatKey,
+          conversationId: turn.conversationId,
+          chunks: chunks.length,
+        });
+        turn.resolve();
+        return;
+      }
+
       const chunks = chunkMarkdown(reply.content, 10000);
       const footer = [
         `会话: ${turn.conversationId.slice(0, 8)}`,
@@ -220,6 +243,12 @@ export function createRouter({
             title: '回复发送失败',
             text: err instanceof Error ? err.message : String(err),
           });
+        } else if (turn.platform === 'wechat') {
+          await wechatChannel?.replyText?.(
+            turn.toUserId,
+            `回复发送失败: ${err instanceof Error ? err.message : String(err)}`,
+            turn.contextToken
+          );
         } else {
           await feishuChannel.patchCard(
             turn.cardMessageId,
@@ -253,6 +282,12 @@ export function createRouter({
           title: 'Antigravity 处理失败',
           text: `❌ **Antigravity 处理失败**\n\n${errorMessage}`,
         });
+      } else if (turn.platform === 'wechat') {
+        await wechatChannel?.replyText?.(
+          turn.toUserId,
+          `❌ Antigravity 处理失败: ${errorMessage}`,
+          turn.contextToken
+        );
       } else {
         await feishuChannel.patchCard(
           turn.cardMessageId,
@@ -404,7 +439,7 @@ export function createRouter({
       if (toolName) {
         turn.tools.push(toolName);
       }
-      if (turn.platform === 'qq' || turn.platform === 'dingtalk') {
+      if (turn.platform === 'qq' || turn.platform === 'dingtalk' || turn.platform === 'wechat') {
         return;
       }
       const now = Date.now();
@@ -929,10 +964,211 @@ export function createRouter({
     await nextTask;
   }
 
+  async function executeWechatTurn({ chatKey, evt, text }) {
+    if (!wechatChannel) return;
+    const config = getConfig();
+    const wxCfg = config?.wechat || {};
+    const binding = store.get(chatKey);
+    const catalogDefault =
+      !binding?.model && !wxCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || wxCfg.defaultModel || catalogDefault || 'flash';
+
+    try {
+      await wechatChannel.replyText(evt.senderId, '⏳ Antigravity 思考中...', evt.contextToken);
+    } catch {
+      // Best-effort ack
+    }
+
+    let conversationId = binding?.conversationId || '';
+    let baselineStepIndex = -1;
+
+    try {
+      if (conversationId) {
+        const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+        baselineStepIndex = readLatestStepIndex(paths);
+        await agyClient.sendUserMessage({
+          conversationId,
+          content: text,
+          model,
+        });
+      } else {
+        const created = await agyClient.createConversation({
+          prompt: text,
+          title: makeTitleFromPrompt(text, 'WeChat'),
+          model,
+          projectId: wxCfg.defaultProjectId || '',
+          tags: ['antigravity-im', 'wechat'],
+        });
+        conversationId = created.conversationId;
+        store.set(chatKey, {
+          conversationId,
+          title: makeTitleFromPrompt(text, 'WeChat'),
+          model,
+          messageCount: 0,
+        });
+      }
+    } catch (err) {
+      addLog('error', `Failed to dispatch WeChat message to Antigravity: ${err?.message || err}`, {
+        chatKey,
+        conversationId,
+      });
+      try {
+        await wechatChannel.replyText(
+          evt.senderId,
+          `发送给 Antigravity 失败: ${err instanceof Error ? err.message : String(err)}`,
+          evt.contextToken
+        );
+      } catch {
+        // Ignore error reply failure
+      }
+      return;
+    }
+
+    addLog('info', 'Dispatched WeChat prompt to Antigravity', { chatKey, conversationId });
+
+    await new Promise((resolve) => {
+      const turn = {
+        platform: 'wechat',
+        chatKey,
+        chatId: evt.chatId,
+        toUserId: evt.senderId,
+        contextToken: evt.contextToken || '',
+        conversationId,
+        cardMessageId: '',
+        baselineStepIndex,
+        tools: [],
+        lastProgressAt: 0,
+        settled: false,
+        resolve,
+        pollTimer: null,
+        timeoutTimer: null,
+      };
+
+      activeTurns.set(conversationId, turn);
+
+      const timeoutMs = Number(wxCfg.turnTimeoutMs) || 600000;
+      turn.timeoutTimer = setTimeout(() => {
+        void failTurn(turn, `等待 Antigravity 回复超时（>${Math.round(timeoutMs / 1000)}s）。`);
+      }, timeoutMs);
+      turn.timeoutTimer.unref?.();
+
+      turn.pollTimer = setInterval(async () => {
+        if (turn.settled) return;
+        try {
+          if (agyClient.isLsAvailable()) {
+            const conv = await agyClient.getConversation(conversationId);
+            if (conv?.state?.runState === 'RUN_STATE_IDLE') {
+              const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+              const reply = await extractLatestAssistantReply(paths, {
+                afterStepIndex: turn.baselineStepIndex,
+                retryCount: 1,
+                retryDelayMs: 0,
+              });
+              if (reply?.content) {
+                void finalizeTurn(turn, '');
+              }
+            }
+          }
+        } catch {
+          // Poller is best-effort fallback
+        }
+      }, pollIntervalMs);
+      turn.pollTimer.unref?.();
+    });
+  }
+
+  async function handleIncomingWechatMessage(evt) {
+    if (!evt || !wechatChannel) return;
+    const config = getConfig();
+    const wxCfg = config?.wechat || {};
+    const status = wechatChannel.getStatus();
+
+    const allowList = Array.isArray(wxCfg.allowUserIds) ? wxCfg.allowUserIds : [];
+    if (allowList.length > 0 && !allowList.includes(evt.senderId)) {
+      addLog('warn', `Blocked unauthorized WeChat sender ${evt.senderId}`, {
+        chatId: evt.chatId,
+      });
+      try {
+        await wechatChannel.replyText(
+          evt.senderId,
+          `未授权访问：你的用户 ID (${evt.senderId || 'unknown'}) 不在允许列表中，请在 Antigravity IM 设置面板中添加。`,
+          evt.contextToken
+        );
+      } catch {
+        // Ignore unauthorized reply error
+      }
+      return;
+    }
+
+    const text = String(evt.text || '').trim();
+    if (!text) return;
+
+    const chatKey = makeChatKey({
+      channel: 'wechat',
+      chatId: evt.chatId,
+    });
+
+    const cmdResult = await handleCommand({
+      text,
+      chatKey,
+      store,
+      agyClient,
+      config,
+      channel: 'wechat',
+      channelStatus: status,
+      feishuStatus: feishuChannel.getStatus(),
+      sessionCache,
+      getModelCatalog,
+      modelCache,
+    });
+
+    if (cmdResult.handled) {
+      addLog('info', `Executed command in ${chatKey}`, { command: text.split(/\s+/)[0] });
+      const replyBody = cmdResult.text || cardToPlainText(cmdResult.card);
+      if (replyBody) {
+        await wechatChannel.replyText(evt.senderId, replyBody, evt.contextToken);
+      }
+      return;
+    }
+
+    const activeCount = inFlightCounts.get(chatKey) || 0;
+    if (activeCount > 0) {
+      try {
+        await wechatChannel.replyText(
+          evt.senderId,
+          '⏳ 当前会话上一条任务仍在处理中，已加入排队等待执行...',
+          evt.contextToken
+        );
+      } catch {
+        // Best-effort queue notice
+      }
+    }
+
+    inFlightCounts.set(chatKey, activeCount + 1);
+    const prevQueue = chatQueues.get(chatKey) || Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => executeWechatTurn({ chatKey, evt, text }))
+      .finally(() => {
+        const remaining = (inFlightCounts.get(chatKey) || 1) - 1;
+        if (remaining <= 0) {
+          inFlightCounts.delete(chatKey);
+        } else {
+          inFlightCounts.set(chatKey, remaining);
+        }
+      });
+
+    chatQueues.set(chatKey, nextTask);
+    await nextTask;
+  }
+
   return {
     handleIncomingMessage,
     handleIncomingQqMessage,
     handleIncomingDingtalkMessage,
+    handleIncomingWechatMessage,
     onHookEvent,
     getLogs() {
       return [...logs];
