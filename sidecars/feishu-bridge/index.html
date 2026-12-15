@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Antigravity IM — 飞书 / QQ / 钉钉 / 微信 / 企业微信机器人</title>
+    <title>Antigravity IM — 多平台机器人控制台</title>
     <script src="/preload.js"></script>
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -12,7 +12,7 @@
       <header class="header">
         <div>
           <h1>Antigravity IM</h1>
-          <p class="subtitle">飞书 / QQ / 钉钉 / 微信 / 企业微信机器人长连接桥接控制台</p>
+          <p class="subtitle">飞书 / QQ / 钉钉 / 微信 / 企业微信 / Slack / Telegram 长连接桥接控制台</p>
         </div>
         <div class="header-badges">
           <div id="status-badge" class="badge badge-stopped">飞书: 未连接</div>
@@ -20,6 +20,8 @@
           <div id="dt-status-badge" class="badge badge-stopped">钉钉: 未连接</div>
           <div id="wx-status-badge" class="badge badge-stopped">微信: 未连接</div>
           <div id="wc-status-badge" class="badge badge-stopped">企微: 未连接</div>
+          <div id="slack-status-badge" class="badge badge-stopped">Slack: 未连接</div>
+          <div id="tg-status-badge" class="badge badge-stopped">TG: 未连接</div>
         </div>
       </header>
 
@@ -29,6 +31,8 @@
         <button type="button" class="tab-btn" data-tab="dingtalk">钉钉机器人</button>
         <button type="button" class="tab-btn" data-tab="wechat">微信机器人</button>
         <button type="button" class="tab-btn" data-tab="wecom">企业微信</button>
+        <button type="button" class="tab-btn" data-tab="slack">Slack</button>
+        <button type="button" class="tab-btn" data-tab="telegram">Telegram</button>
       </nav>
 
       <section id="alert-banner" class="alert hidden"></section>
@@ -559,6 +563,165 @@
               <button type="button" id="btn-wc-test" class="btn btn-secondary">测试凭证</button>
               <button type="submit" id="btn-wc-save" class="btn btn-primary">保存并重连</button>
               <button type="button" id="btn-wc-disconnect" class="btn btn-ghost">断开</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div id="panel-slack" class="tab-panel hidden">
+        <section class="card">
+          <div class="card-header">
+            <h2>Slack Socket Mode 配置</h2>
+            <span id="slack-bot-meta" class="meta"></span>
+          </div>
+
+          <form id="slack-config-form" class="form-grid">
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="slack-enabled" name="enabled" />
+              <span>启用 Slack Socket Mode 机器人</span>
+            </label>
+
+            <label>
+              <span>Bot User OAuth Token</span>
+              <input
+                type="password"
+                id="slack-botToken"
+                name="botToken"
+                placeholder="xoxb-xxxxxxxxxx"
+                autocomplete="off"
+              />
+            </label>
+
+            <label>
+              <span>App-Level Token (Socket Mode)</span>
+              <input
+                type="password"
+                id="slack-appToken"
+                name="appToken"
+                placeholder="xapp-xxxxxxxxxx"
+                autocomplete="off"
+              />
+            </label>
+
+            <label>
+              <span>默认模型</span>
+              <select id="slack-defaultModel" name="defaultModel">
+                <option value="">跟随 Antigravity 默认</option>
+              </select>
+            </label>
+
+            <label>
+              <span>默认项目 ID（可选）</span>
+              <input
+                type="text"
+                id="slack-defaultProjectId"
+                name="defaultProjectId"
+                placeholder="可选 UUID"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="full-span">
+              <span>允许访问的 Slack User ID 白名单（可选，逗号或换行分隔；留空允许所有人）</span>
+              <textarea
+                id="slack-allowUserIds"
+                name="allowUserIds"
+                rows="2"
+                placeholder="U01234567, U89ABCDEF"
+              ></textarea>
+            </label>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="slack-groupRequireMention" name="groupRequireMention" />
+              <span>频道内仅在 @机器人 时响应</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="slack-threadMode" name="threadMode" />
+              <span>按 Slack 讨论串 (Thread) 隔离会话</span>
+            </label>
+
+            <div class="actions full-span">
+              <button type="button" id="btn-slack-test" class="btn btn-secondary">测试凭证</button>
+              <button type="submit" id="btn-slack-save" class="btn btn-primary">保存并重连</button>
+              <button type="button" id="btn-slack-disconnect" class="btn btn-ghost">断开</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div id="panel-telegram" class="tab-panel hidden">
+        <section class="card">
+          <div class="card-header">
+            <h2>Telegram 机器人配置</h2>
+            <span id="tg-bot-meta" class="meta"></span>
+          </div>
+
+          <form id="tg-config-form" class="form-grid">
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="tg-enabled" name="enabled" />
+              <span>启用 Telegram Bot 长轮询</span>
+            </label>
+
+            <label>
+              <span>Bot Token (@BotFather)</span>
+              <input
+                type="password"
+                id="tg-botToken"
+                name="botToken"
+                placeholder="123456789:AAxxxxxxxxxx"
+                autocomplete="off"
+              />
+            </label>
+
+            <label>
+              <span>API Base URL（可选，支持反代）</span>
+              <input
+                type="text"
+                id="tg-apiBaseUrl"
+                name="apiBaseUrl"
+                placeholder="https://api.telegram.org"
+                autocomplete="off"
+              />
+            </label>
+
+            <label>
+              <span>默认模型</span>
+              <select id="tg-defaultModel" name="defaultModel">
+                <option value="">跟随 Antigravity 默认</option>
+              </select>
+            </label>
+
+            <label>
+              <span>默认项目 ID（可选）</span>
+              <input
+                type="text"
+                id="tg-defaultProjectId"
+                name="defaultProjectId"
+                placeholder="可选 UUID"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="full-span">
+              <span>允许访问的 Telegram User ID / Username 白名单（可选，留空允许所有人）</span>
+              <textarea
+                id="tg-allowUserIds"
+                name="allowUserIds"
+                rows="2"
+                placeholder="123456789, alice"
+              ></textarea>
+            </label>
+
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="tg-groupRequireMention" name="groupRequireMention" />
+              <span>群组仅在 @机器人、回复机器人或 /cmd@bot 时响应</span>
+            </label>
+
+            <div class="actions full-span">
+              <button type="button" id="btn-tg-test" class="btn btn-secondary">测试凭证</button>
+              <button type="submit" id="btn-tg-save" class="btn btn-primary">保存并重连</button>
+              <button type="button" id="btn-tg-disconnect" class="btn btn-ghost">断开</button>
             </div>
           </form>
         </section>

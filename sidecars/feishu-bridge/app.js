@@ -122,7 +122,11 @@ function setActiveTab(tab) {
           ? 'wechat'
           : tab === 'wecom'
             ? 'wecom'
-            : 'feishu';
+            : tab === 'slack'
+              ? 'slack'
+              : tab === 'telegram'
+                ? 'telegram'
+                : 'feishu';
   document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
   });
@@ -131,6 +135,8 @@ function setActiveTab(tab) {
   $('panel-dingtalk').classList.toggle('hidden', target !== 'dingtalk');
   $('panel-wechat').classList.toggle('hidden', target !== 'wechat');
   $('panel-wecom').classList.toggle('hidden', target !== 'wecom');
+  $('panel-slack').classList.toggle('hidden', target !== 'slack');
+  $('panel-telegram').classList.toggle('hidden', target !== 'telegram');
 }
 
 function renderWecomQrState(qr, fullState) {
@@ -528,6 +534,18 @@ function renderState(state, { hydrateForm = false } = {}) {
   wcBadge.className = `badge badge-${wcStatusKey}`;
   wcBadge.textContent = `企微: ${STATE_LABEL[wcStatusKey] || wcStatusKey}`;
 
+  const slackStatus = state?.slackStatus || {};
+  const slackBadge = $('slack-status-badge');
+  const slackStatusKey = slackStatus.state || 'stopped';
+  slackBadge.className = `badge badge-${slackStatusKey}`;
+  slackBadge.textContent = `Slack: ${STATE_LABEL[slackStatusKey] || slackStatusKey}`;
+
+  const tgStatus = state?.telegramStatus || {};
+  const tgBadge = $('tg-status-badge');
+  const tgStatusKey = tgStatus.state || 'stopped';
+  tgBadge.className = `badge badge-${tgStatusKey}`;
+  tgBadge.textContent = `TG: ${STATE_LABEL[tgStatusKey] || tgStatusKey}`;
+
   const botParts = [];
   if (status.botName) botParts.push(`机器人: ${status.botName}`);
   if (status.botOpenId) botParts.push(`OpenID: ${status.botOpenId}`);
@@ -552,12 +570,24 @@ function renderState(state, { hydrateForm = false } = {}) {
   if (wcStatus.botId) wcBotParts.push(`BotID: ${wcStatus.botId}`);
   $('wc-bot-meta').textContent = wcBotParts.join(' · ');
 
+  const slackBotParts = [];
+  if (slackStatus.botName) slackBotParts.push(`Bot: ${slackStatus.botName}`);
+  if (slackStatus.teamName) slackBotParts.push(`Workspace: ${slackStatus.teamName}`);
+  $('slack-bot-meta').textContent = slackBotParts.join(' · ');
+
+  const tgBotParts = [];
+  if (tgStatus.botName) tgBotParts.push(`Bot: ${tgStatus.botName}`);
+  if (tgStatus.botUsername) tgBotParts.push(`@${tgStatus.botUsername}`);
+  $('tg-bot-meta').textContent = tgBotParts.join(' · ');
+
   const errMsg =
     status.lastError ||
     qqStatus.lastError ||
     dtStatus.lastError ||
     wxStatus.lastError ||
-    wcStatus.lastError;
+    wcStatus.lastError ||
+    slackStatus.lastError ||
+    tgStatus.lastError;
   if (errMsg) {
     showAlert(`连接状态异常: ${errMsg}`, 'error');
   }
@@ -632,6 +662,38 @@ function renderState(state, { hydrateForm = false } = {}) {
     $('wc-allowUserIds').value = Array.isArray(wcCfg.allowUserIds)
       ? wcCfg.allowUserIds.join(', ')
       : '';
+
+    const slackCfg = state?.config?.slack || {};
+    $('slack-enabled').checked = Boolean(slackCfg.enabled);
+    $('slack-botToken').value = '';
+    $('slack-botToken').placeholder = slackCfg.hasBotToken
+      ? `已保存 (${slackCfg.botTokenMasked})，留空保持不变`
+      : 'xoxb-xxxxxxxxxx';
+    $('slack-appToken').value = '';
+    $('slack-appToken').placeholder = slackCfg.hasAppToken
+      ? `已保存 (${slackCfg.appTokenMasked})，留空保持不变`
+      : 'xapp-xxxxxxxxxx';
+    renderModelSelect('slack-defaultModel', models, defaultModelId, slackCfg.defaultModel || '');
+    $('slack-defaultProjectId').value = slackCfg.defaultProjectId || '';
+    $('slack-allowUserIds').value = Array.isArray(slackCfg.allowUserIds)
+      ? slackCfg.allowUserIds.join(', ')
+      : '';
+    $('slack-groupRequireMention').checked = slackCfg.groupRequireMention !== false;
+    $('slack-threadMode').checked = slackCfg.threadMode !== false;
+
+    const tgCfg = state?.config?.telegram || {};
+    $('tg-enabled').checked = Boolean(tgCfg.enabled);
+    $('tg-botToken').value = '';
+    $('tg-botToken').placeholder = tgCfg.hasBotToken
+      ? `已保存 (${tgCfg.botTokenMasked})，留空保持不变`
+      : '123456789:AAxxxxxxxxxx';
+    $('tg-apiBaseUrl').value = tgCfg.apiBaseUrl || 'https://api.telegram.org';
+    renderModelSelect('tg-defaultModel', models, defaultModelId, tgCfg.defaultModel || '');
+    $('tg-defaultProjectId').value = tgCfg.defaultProjectId || '';
+    $('tg-allowUserIds').value = Array.isArray(tgCfg.allowUserIds)
+      ? tgCfg.allowUserIds.join(', ')
+      : '';
+    $('tg-groupRequireMention').checked = tgCfg.groupRequireMention !== false;
   } else {
     if (models.length > 0 || $('defaultModel').options.length <= 1) {
       renderModelSelect('defaultModel', models, defaultModelId, $('defaultModel').value);
@@ -647,6 +709,12 @@ function renderState(state, { hydrateForm = false } = {}) {
     }
     if (models.length > 0 || $('wc-defaultModel').options.length <= 1) {
       renderModelSelect('wc-defaultModel', models, defaultModelId, $('wc-defaultModel').value);
+    }
+    if (models.length > 0 || $('slack-defaultModel').options.length <= 1) {
+      renderModelSelect('slack-defaultModel', models, defaultModelId, $('slack-defaultModel').value);
+    }
+    if (models.length > 0 || $('tg-defaultModel').options.length <= 1) {
+      renderModelSelect('tg-defaultModel', models, defaultModelId, $('tg-defaultModel').value);
     }
   }
 
@@ -725,6 +793,35 @@ function readWecomFormConfig() {
       defaultModel: $('wc-defaultModel').value.trim(),
       defaultProjectId: $('wc-defaultProjectId').value.trim(),
       allowUserIds: $('wc-allowUserIds').value,
+    },
+  };
+}
+
+function readSlackFormConfig() {
+  return {
+    slack: {
+      enabled: $('slack-enabled').checked,
+      botToken: $('slack-botToken').value.trim(),
+      appToken: $('slack-appToken').value.trim(),
+      defaultModel: $('slack-defaultModel').value.trim(),
+      defaultProjectId: $('slack-defaultProjectId').value.trim(),
+      allowUserIds: $('slack-allowUserIds').value,
+      groupRequireMention: $('slack-groupRequireMention').checked,
+      threadMode: $('slack-threadMode').checked,
+    },
+  };
+}
+
+function readTelegramFormConfig() {
+  return {
+    telegram: {
+      enabled: $('tg-enabled').checked,
+      botToken: $('tg-botToken').value.trim(),
+      apiBaseUrl: $('tg-apiBaseUrl').value.trim(),
+      defaultModel: $('tg-defaultModel').value.trim(),
+      defaultProjectId: $('tg-defaultProjectId').value.trim(),
+      allowUserIds: $('tg-allowUserIds').value,
+      groupRequireMention: $('tg-groupRequireMention').checked,
     },
   };
 }
@@ -1118,6 +1215,90 @@ $('btn-wc-qr-cancel').addEventListener('click', async () => {
     showAlert('已取消企业微信扫码连接。', 'info');
   } catch (err) {
     showAlert(`取消失败: ${err.message}`, 'error');
+  }
+});
+
+$('slack-config-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('btn-slack-save').disabled = true;
+  try {
+    showAlert('正在保存并重连 Slack 机器人...', 'info');
+    const nextState = await requestJson('/api/slack/config', 'POST', readSlackFormConfig());
+    renderState(nextState, { hydrateForm: true });
+    if (!nextState?.slackStatus?.lastError) {
+      showAlert('Slack 配置已保存，已应用最新连接状态。', 'success');
+    }
+  } catch (err) {
+    showAlert(`Slack 保存失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-slack-save').disabled = false;
+  }
+});
+
+$('btn-slack-test').addEventListener('click', async () => {
+  $('btn-slack-test').disabled = true;
+  try {
+    showAlert('正在测试 Slack 凭证...', 'info');
+    const info = await requestJson('/api/slack/test', 'POST', readSlackFormConfig());
+    showAlert(
+      `Slack 凭证有效！机器人: ${info.botName || '-'} (${info.teamName || info.teamId || '-'})`,
+      'success'
+    );
+  } catch (err) {
+    showAlert(`Slack 凭证校验失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-slack-test').disabled = false;
+  }
+});
+
+$('btn-slack-disconnect').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/slack/disconnect', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已断开 Slack Socket Mode 长连接。', 'success');
+  } catch (err) {
+    showAlert(`断开失败: ${err.message}`, 'error');
+  }
+});
+
+$('tg-config-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('btn-tg-save').disabled = true;
+  try {
+    showAlert('正在保存并重连 Telegram 机器人...', 'info');
+    const nextState = await requestJson('/api/telegram/config', 'POST', readTelegramFormConfig());
+    renderState(nextState, { hydrateForm: true });
+    if (!nextState?.telegramStatus?.lastError) {
+      showAlert('Telegram 配置已保存，已应用最新连接状态。', 'success');
+    }
+  } catch (err) {
+    showAlert(`Telegram 保存失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-tg-save').disabled = false;
+  }
+});
+
+$('btn-tg-test').addEventListener('click', async () => {
+  $('btn-tg-test').disabled = true;
+  try {
+    showAlert('正在测试 Telegram 凭证...', 'info');
+    const info = await requestJson('/api/telegram/test', 'POST', readTelegramFormConfig());
+    const userSuffix = info.botUsername ? ` (@${info.botUsername})` : '';
+    showAlert(`Telegram 凭证有效！机器人: ${info.botName || '-'}${userSuffix}`, 'success');
+  } catch (err) {
+    showAlert(`Telegram 凭证校验失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-tg-test').disabled = false;
+  }
+});
+
+$('btn-tg-disconnect').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/telegram/disconnect', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已断开 Telegram 长轮询连接。', 'success');
+  } catch (err) {
+    showAlert(`断开失败: ${err.message}`, 'error');
   }
 });
 

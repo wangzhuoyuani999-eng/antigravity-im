@@ -34,6 +34,8 @@ export function createRouter({
   dingtalkChannel = null,
   wechatChannel = null,
   wecomChannel = null,
+  slackChannel = null,
+  telegramChannel = null,
   getModelCatalog = async () => ({ models: [], defaultModelId: '' }),
   appDataDir = '',
   pollIntervalMs = 2500,
@@ -89,6 +91,32 @@ export function createRouter({
     await wecomChannel.sendMarkdown(targetChatId, content);
   }
 
+  async function updateOrPostSlack(chatId, placeholderTs, threadTs, text) {
+    if (!slackChannel) return;
+    if (placeholderTs) {
+      try {
+        await slackChannel.updateMessage(chatId, placeholderTs, text);
+        return;
+      } catch {
+        // Fall back to posting a new message
+      }
+    }
+    await slackChannel.postMessage(chatId, text, { threadTs });
+  }
+
+  async function editOrSendTelegram(chatId, placeholderMessageId, text, { replyToMessageId = '', messageThreadId = '' } = {}) {
+    if (!telegramChannel) return;
+    if (placeholderMessageId) {
+      try {
+        await telegramChannel.editMessage(chatId, placeholderMessageId, text);
+        return;
+      } catch {
+        // Fall back to sending a new message
+      }
+    }
+    await telegramChannel.sendMessage(chatId, text, { replyToMessageId, messageThreadId });
+  }
+
   async function finalizeTurn(turn, hookTranscriptPath = '') {
     if (turn.settled) return;
     turn.settled = true;
@@ -132,6 +160,20 @@ export function createRouter({
             turn.streamId,
             turn.targetChatId,
             '任务已结束，但未能从本地 transcript 中读取到助手文本回复。'
+          );
+        } else if (turn.platform === 'slack') {
+          await updateOrPostSlack(
+            turn.chatId,
+            turn.placeholderTs,
+            turn.threadTs,
+            '任务已结束，但未能从本地 transcript 中读取到助手文本回复。'
+          );
+        } else if (turn.platform === 'telegram') {
+          await editOrSendTelegram(
+            turn.chatId,
+            turn.placeholderMessageId,
+            '任务已结束，但未能从本地 transcript 中读取到助手文本回复。',
+            { messageThreadId: turn.threadId }
           );
         } else {
           await feishuChannel.patchCard(
@@ -229,6 +271,40 @@ export function createRouter({
         return;
       }
 
+      if (turn.platform === 'slack') {
+        const chunks = chunkMarkdown(reply.content, 3500);
+        await updateOrPostSlack(turn.chatId, turn.placeholderTs, turn.threadTs, chunks[0]);
+        for (let i = 1; i < chunks.length; i++) {
+          await slackChannel.postMessage(turn.chatId, chunks[i], { threadTs: turn.threadTs });
+        }
+        addLog('info', 'Delivered reply to Slack', {
+          chatKey: turn.chatKey,
+          conversationId: turn.conversationId,
+          chunks: chunks.length,
+        });
+        turn.resolve();
+        return;
+      }
+
+      if (turn.platform === 'telegram') {
+        const chunks = chunkMarkdown(reply.content, 3800);
+        await editOrSendTelegram(turn.chatId, turn.placeholderMessageId, chunks[0], {
+          messageThreadId: turn.threadId,
+        });
+        for (let i = 1; i < chunks.length; i++) {
+          await telegramChannel.sendMessage(turn.chatId, chunks[i], {
+            messageThreadId: turn.threadId,
+          });
+        }
+        addLog('info', 'Delivered reply to Telegram', {
+          chatKey: turn.chatKey,
+          conversationId: turn.conversationId,
+          chunks: chunks.length,
+        });
+        turn.resolve();
+        return;
+      }
+
       const chunks = chunkMarkdown(reply.content, 10000);
       const footer = [
         `会话: ${turn.conversationId.slice(0, 8)}`,
@@ -293,6 +369,20 @@ export function createRouter({
             turn.targetChatId,
             `❌ **回复发送失败**\n\n${err instanceof Error ? err.message : String(err)}`
           );
+        } else if (turn.platform === 'slack') {
+          await updateOrPostSlack(
+            turn.chatId,
+            turn.placeholderTs,
+            turn.threadTs,
+            `回复发送失败: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } else if (turn.platform === 'telegram') {
+          await editOrSendTelegram(
+            turn.chatId,
+            turn.placeholderMessageId,
+            `回复发送失败: ${err instanceof Error ? err.message : String(err)}`,
+            { messageThreadId: turn.threadId }
+          );
         } else {
           await feishuChannel.patchCard(
             turn.cardMessageId,
@@ -338,6 +428,20 @@ export function createRouter({
           turn.streamId,
           turn.targetChatId,
           `❌ **Antigravity 处理失败**\n\n${errorMessage}`
+        );
+      } else if (turn.platform === 'slack') {
+        await updateOrPostSlack(
+          turn.chatId,
+          turn.placeholderTs,
+          turn.threadTs,
+          `❌ Antigravity 处理失败: ${errorMessage}`
+        );
+      } else if (turn.platform === 'telegram') {
+        await editOrSendTelegram(
+          turn.chatId,
+          turn.placeholderMessageId,
+          `❌ Antigravity 处理失败: ${errorMessage}`,
+          { messageThreadId: turn.threadId }
         );
       } else {
         await feishuChannel.patchCard(
@@ -506,6 +610,36 @@ export function createRouter({
             );
           } catch {
             // Ignore progress stream errors
+          }
+        }
+        return;
+      }
+      if (turn.platform === 'slack') {
+        if (turn.placeholderTs && now - turn.lastProgressAt >= progressThrottleMs) {
+          turn.lastProgressAt = now;
+          try {
+            await slackChannel?.updateMessage?.(
+              turn.chatId,
+              turn.placeholderTs,
+              formatProgressBody(turn)
+            );
+          } catch {
+            // Ignore Slack rate limit
+          }
+        }
+        return;
+      }
+      if (turn.platform === 'telegram') {
+        if (turn.placeholderMessageId && now - turn.lastProgressAt >= progressThrottleMs) {
+          turn.lastProgressAt = now;
+          try {
+            await telegramChannel?.editMessage?.(
+              turn.chatId,
+              turn.placeholderMessageId,
+              formatProgressBody(turn)
+            );
+          } catch {
+            // Ignore Telegram rate limit
           }
         }
         return;
@@ -1439,12 +1573,452 @@ export function createRouter({
     await nextTask;
   }
 
+  async function executeSlackTurn({ chatKey, evt, text, replyThreadTs }) {
+    if (!slackChannel) return;
+    const config = getConfig();
+    const slCfg = config?.slack || {};
+    const binding = store.get(chatKey);
+    const catalogDefault =
+      !binding?.model && !slCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || slCfg.defaultModel || catalogDefault || 'flash';
+
+    let placeholderTs = '';
+    try {
+      const placeholder = await slackChannel.postMessage(
+        evt.chatId,
+        '⏳ Antigravity 思考中...',
+        { threadTs: replyThreadTs }
+      );
+      placeholderTs = placeholder?.ts || '';
+    } catch {
+      // Best-effort ack
+    }
+
+    let conversationId = binding?.conversationId || '';
+    let baselineStepIndex = -1;
+
+    try {
+      if (conversationId) {
+        const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+        baselineStepIndex = readLatestStepIndex(paths);
+        await agyClient.sendUserMessage({
+          conversationId,
+          content: text,
+          model,
+        });
+      } else {
+        const created = await agyClient.createConversation({
+          prompt: text,
+          title: makeTitleFromPrompt(text, 'Slack'),
+          model,
+          projectId: slCfg.defaultProjectId || '',
+          tags: ['antigravity-im', 'slack'],
+        });
+        conversationId = created.conversationId;
+        store.set(chatKey, {
+          conversationId,
+          title: makeTitleFromPrompt(text, 'Slack'),
+          model,
+          messageCount: 0,
+        });
+      }
+    } catch (err) {
+      addLog('error', `Failed to dispatch Slack message to Antigravity: ${err?.message || err}`, {
+        chatKey,
+        conversationId,
+      });
+      try {
+        await updateOrPostSlack(
+          evt.chatId,
+          placeholderTs,
+          replyThreadTs,
+          `发送给 Antigravity 失败: ${err instanceof Error ? err.message : String(err)}`
+        );
+      } catch {
+        // Ignore error reply failure
+      }
+      return;
+    }
+
+    addLog('info', 'Dispatched Slack prompt to Antigravity', { chatKey, conversationId });
+
+    await new Promise((resolve) => {
+      const turn = {
+        platform: 'slack',
+        chatKey,
+        chatId: evt.chatId,
+        threadTs: replyThreadTs,
+        placeholderTs,
+        conversationId,
+        cardMessageId: '',
+        baselineStepIndex,
+        tools: [],
+        lastProgressAt: 0,
+        settled: false,
+        resolve,
+        pollTimer: null,
+        timeoutTimer: null,
+      };
+
+      activeTurns.set(conversationId, turn);
+
+      const timeoutMs = Number(slCfg.turnTimeoutMs) || 600000;
+      turn.timeoutTimer = setTimeout(() => {
+        void failTurn(turn, `等待 Antigravity 回复超时（>${Math.round(timeoutMs / 1000)}s）。`);
+      }, timeoutMs);
+      turn.timeoutTimer.unref?.();
+
+      turn.pollTimer = setInterval(async () => {
+        if (turn.settled) return;
+        try {
+          if (agyClient.isLsAvailable()) {
+            const conv = await agyClient.getConversation(conversationId);
+            if (conv?.state?.runState === 'RUN_STATE_IDLE') {
+              const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+              const reply = await extractLatestAssistantReply(paths, {
+                afterStepIndex: turn.baselineStepIndex,
+                retryCount: 1,
+                retryDelayMs: 0,
+              });
+              if (reply?.content) {
+                void finalizeTurn(turn, '');
+              }
+            }
+          }
+        } catch {
+          // Poller is best-effort fallback
+        }
+      }, pollIntervalMs);
+      turn.pollTimer.unref?.();
+    });
+  }
+
+  async function handleIncomingSlackMessage(evt) {
+    if (!evt || !slackChannel) return;
+    const config = getConfig();
+    const slCfg = config?.slack || {};
+    const status = slackChannel.getStatus();
+
+    if (evt.chatType === 'group' && slCfg.groupRequireMention !== false && !evt.isMentioned) {
+      return;
+    }
+
+    const allowList = Array.isArray(slCfg.allowUserIds) ? slCfg.allowUserIds : [];
+    if (allowList.length > 0 && !allowList.includes(evt.senderId)) {
+      addLog('warn', `Blocked unauthorized Slack sender ${evt.senderId}`, {
+        chatId: evt.chatId,
+      });
+      try {
+        await slackChannel.postMessage(
+          evt.chatId,
+          `未授权访问：你的用户 ID (${evt.senderId || 'unknown'}) 不在允许列表中，请在 Antigravity IM 设置面板中添加。`,
+          { threadTs: evt.threadTs }
+        );
+      } catch {
+        // Ignore unauthorized reply error
+      }
+      return;
+    }
+
+    const text = String(evt.text || '').trim();
+    if (!text) return;
+
+    const threadMode = slCfg.threadMode !== false;
+    const replyThreadTs = threadMode ? evt.threadTs : (evt.raw?.thread_ts || '');
+    const chatKey = makeChatKey({
+      channel: 'slack',
+      chatId: evt.chatId,
+      rootId: evt.threadTs || '',
+      threadMode,
+    });
+
+    const cmdResult = await handleCommand({
+      text,
+      chatKey,
+      store,
+      agyClient,
+      config,
+      channel: 'slack',
+      channelStatus: status,
+      feishuStatus: feishuChannel.getStatus(),
+      sessionCache,
+      getModelCatalog,
+      modelCache,
+    });
+
+    if (cmdResult.handled) {
+      addLog('info', `Executed command in ${chatKey}`, { command: text.split(/\s+/)[0] });
+      const replyBody = cmdResult.text || cardToPlainText(cmdResult.card);
+      if (replyBody) {
+        await slackChannel.postMessage(evt.chatId, replyBody, { threadTs: replyThreadTs });
+      }
+      return;
+    }
+
+    const activeCount = inFlightCounts.get(chatKey) || 0;
+    if (activeCount > 0) {
+      try {
+        await slackChannel.postMessage(
+          evt.chatId,
+          '⏳ 当前会话上一条任务仍在处理中，已加入排队等待执行...',
+          { threadTs: replyThreadTs }
+        );
+      } catch {
+        // Best-effort queue notice
+      }
+    }
+
+    inFlightCounts.set(chatKey, activeCount + 1);
+    const prevQueue = chatQueues.get(chatKey) || Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => executeSlackTurn({ chatKey, evt, text, replyThreadTs }))
+      .finally(() => {
+        const remaining = (inFlightCounts.get(chatKey) || 1) - 1;
+        if (remaining <= 0) {
+          inFlightCounts.delete(chatKey);
+        } else {
+          inFlightCounts.set(chatKey, remaining);
+        }
+      });
+
+    chatQueues.set(chatKey, nextTask);
+    await nextTask;
+  }
+
+  async function executeTelegramTurn({ chatKey, evt, text }) {
+    if (!telegramChannel) return;
+    const config = getConfig();
+    const tgCfg = config?.telegram || {};
+    const binding = store.get(chatKey);
+    const catalogDefault =
+      !binding?.model && !tgCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || tgCfg.defaultModel || catalogDefault || 'flash';
+
+    let placeholderMessageId = '';
+    try {
+      const placeholder = await telegramChannel.sendMessage(
+        evt.chatId,
+        '⏳ Antigravity 思考中...',
+        {
+          replyToMessageId: evt.messageId,
+          messageThreadId: evt.threadId,
+        }
+      );
+      placeholderMessageId = placeholder?.messageId || '';
+    } catch {
+      // Best-effort ack
+    }
+
+    let conversationId = binding?.conversationId || '';
+    let baselineStepIndex = -1;
+
+    try {
+      if (conversationId) {
+        const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+        baselineStepIndex = readLatestStepIndex(paths);
+        await agyClient.sendUserMessage({
+          conversationId,
+          content: text,
+          model,
+        });
+      } else {
+        const created = await agyClient.createConversation({
+          prompt: text,
+          title: makeTitleFromPrompt(text, 'Telegram'),
+          model,
+          projectId: tgCfg.defaultProjectId || '',
+          tags: ['antigravity-im', 'telegram'],
+        });
+        conversationId = created.conversationId;
+        store.set(chatKey, {
+          conversationId,
+          title: makeTitleFromPrompt(text, 'Telegram'),
+          model,
+          messageCount: 0,
+        });
+      }
+    } catch (err) {
+      addLog('error', `Failed to dispatch Telegram message to Antigravity: ${err?.message || err}`, {
+        chatKey,
+        conversationId,
+      });
+      try {
+        await editOrSendTelegram(
+          evt.chatId,
+          placeholderMessageId,
+          `发送给 Antigravity 失败: ${err instanceof Error ? err.message : String(err)}`,
+          { replyToMessageId: evt.messageId, messageThreadId: evt.threadId }
+        );
+      } catch {
+        // Ignore error reply failure
+      }
+      return;
+    }
+
+    addLog('info', 'Dispatched Telegram prompt to Antigravity', { chatKey, conversationId });
+
+    await new Promise((resolve) => {
+      const turn = {
+        platform: 'telegram',
+        chatKey,
+        chatId: evt.chatId,
+        threadId: evt.threadId || '',
+        placeholderMessageId,
+        conversationId,
+        cardMessageId: '',
+        baselineStepIndex,
+        tools: [],
+        lastProgressAt: 0,
+        settled: false,
+        resolve,
+        pollTimer: null,
+        timeoutTimer: null,
+      };
+
+      activeTurns.set(conversationId, turn);
+
+      const timeoutMs = Number(tgCfg.turnTimeoutMs) || 600000;
+      turn.timeoutTimer = setTimeout(() => {
+        void failTurn(turn, `等待 Antigravity 回复超时（>${Math.round(timeoutMs / 1000)}s）。`);
+      }, timeoutMs);
+      turn.timeoutTimer.unref?.();
+
+      turn.pollTimer = setInterval(async () => {
+        if (turn.settled) return;
+        try {
+          if (agyClient.isLsAvailable()) {
+            const conv = await agyClient.getConversation(conversationId);
+            if (conv?.state?.runState === 'RUN_STATE_IDLE') {
+              const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+              const reply = await extractLatestAssistantReply(paths, {
+                afterStepIndex: turn.baselineStepIndex,
+                retryCount: 1,
+                retryDelayMs: 0,
+              });
+              if (reply?.content) {
+                void finalizeTurn(turn, '');
+              }
+            }
+          }
+        } catch {
+          // Poller is best-effort fallback
+        }
+      }, pollIntervalMs);
+      turn.pollTimer.unref?.();
+    });
+  }
+
+  async function handleIncomingTelegramMessage(evt) {
+    if (!evt || !telegramChannel) return;
+    const config = getConfig();
+    const tgCfg = config?.telegram || {};
+    const status = telegramChannel.getStatus();
+
+    if (evt.chatType === 'group' && tgCfg.groupRequireMention !== false && !evt.isMentioned) {
+      return;
+    }
+
+    const allowList = Array.isArray(tgCfg.allowUserIds) ? tgCfg.allowUserIds : [];
+    const senderUsername = String(evt.senderUsername || '').trim();
+    const isAllowed =
+      allowList.length === 0 ||
+      allowList.includes(evt.senderId) ||
+      (senderUsername && allowList.some((item) => item.replace(/^@/, '') === senderUsername));
+    if (!isAllowed) {
+      addLog('warn', `Blocked unauthorized Telegram sender ${evt.senderId}`, {
+        chatId: evt.chatId,
+      });
+      try {
+        await telegramChannel.sendMessage(
+          evt.chatId,
+          `未授权访问：你的用户 ID (${evt.senderId || 'unknown'}) 不在允许列表中，请在 Antigravity IM 设置面板中添加。`,
+          { replyToMessageId: evt.messageId, messageThreadId: evt.threadId }
+        );
+      } catch {
+        // Ignore unauthorized reply error
+      }
+      return;
+    }
+
+    const text = String(evt.text || '').trim();
+    if (!text) return;
+
+    const chatKey = makeChatKey({
+      channel: 'telegram',
+      chatId: evt.chatId,
+      rootId: evt.threadId || '',
+    });
+
+    const cmdResult = await handleCommand({
+      text,
+      chatKey,
+      store,
+      agyClient,
+      config,
+      channel: 'telegram',
+      channelStatus: status,
+      feishuStatus: feishuChannel.getStatus(),
+      sessionCache,
+      getModelCatalog,
+      modelCache,
+    });
+
+    if (cmdResult.handled) {
+      addLog('info', `Executed command in ${chatKey}`, { command: text.split(/\s+/)[0] });
+      const replyBody = cmdResult.text || cardToPlainText(cmdResult.card);
+      if (replyBody) {
+        await telegramChannel.sendMessage(evt.chatId, replyBody, {
+          replyToMessageId: evt.messageId,
+          messageThreadId: evt.threadId,
+        });
+      }
+      return;
+    }
+
+    const activeCount = inFlightCounts.get(chatKey) || 0;
+    if (activeCount > 0) {
+      try {
+        await telegramChannel.sendMessage(
+          evt.chatId,
+          '⏳ 当前会话上一条任务仍在处理中，已加入排队等待执行...',
+          { replyToMessageId: evt.messageId, messageThreadId: evt.threadId }
+        );
+      } catch {
+        // Best-effort queue notice
+      }
+    }
+
+    inFlightCounts.set(chatKey, activeCount + 1);
+    const prevQueue = chatQueues.get(chatKey) || Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => executeTelegramTurn({ chatKey, evt, text }))
+      .finally(() => {
+        const remaining = (inFlightCounts.get(chatKey) || 1) - 1;
+        if (remaining <= 0) {
+          inFlightCounts.delete(chatKey);
+        } else {
+          inFlightCounts.set(chatKey, remaining);
+        }
+      });
+
+    chatQueues.set(chatKey, nextTask);
+    await nextTask;
+  }
+
   return {
     handleIncomingMessage,
     handleIncomingQqMessage,
     handleIncomingDingtalkMessage,
     handleIncomingWechatMessage,
     handleIncomingWecomMessage,
+    handleIncomingSlackMessage,
+    handleIncomingTelegramMessage,
     onHookEvent,
     getLogs() {
       return [...logs];

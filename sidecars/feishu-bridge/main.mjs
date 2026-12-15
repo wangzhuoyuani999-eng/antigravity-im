@@ -20,7 +20,9 @@ import { startHookServer } from './lib/hook-server.mjs';
 import { createQqChannel } from './lib/qq-channel.mjs';
 import { createQqQrManager } from './lib/qq-qr.mjs';
 import { createRouter } from './lib/router.mjs';
+import { createSlackChannel } from './lib/slack-channel.mjs';
 import { BindingStore } from './lib/store.mjs';
+import { createTelegramChannel } from './lib/telegram-channel.mjs';
 import { createWechatChannel } from './lib/wechat-channel.mjs';
 import { createWechatQrManager } from './lib/wechat-qr.mjs';
 import { createWecomChannel } from './lib/wecom-channel.mjs';
@@ -78,6 +80,8 @@ export async function createBridgeRuntime({
   const dingtalkChannel = createDingtalkChannel({ logger });
   const wechatChannel = createWechatChannel({ logger });
   const wecomChannel = createWecomChannel({ logger });
+  const slackChannel = createSlackChannel({ logger });
+  const telegramChannel = createTelegramChannel({ logger });
   const qrManager = createFeishuQrManager({
     logger,
     onComplete: async ({ appId, appSecret, domain, openId, addSelfToAllowlist }) => {
@@ -220,6 +224,8 @@ export async function createBridgeRuntime({
     dingtalkChannel,
     wechatChannel,
     wecomChannel,
+    slackChannel,
+    telegramChannel,
     getModelCatalog,
     appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || '',
     logger,
@@ -240,6 +246,8 @@ export async function createBridgeRuntime({
       dingtalkStatus: dingtalkChannel.getStatus(),
       wechatStatus: wechatChannel.getStatus(),
       wecomStatus: wecomChannel.getStatus(),
+      slackStatus: slackChannel.getStatus(),
+      telegramStatus: telegramChannel.getStatus(),
       bindings: store.list(),
       logs: router.getLogs().slice(-50).reverse(),
       models: catalog.models,
@@ -584,6 +592,92 @@ export async function createBridgeRuntime({
         };
       }
 
+      if (pathname === '/api/slack/config' && method === 'POST') {
+        const slPayload =
+          data?.slack && typeof data.slack === 'object' ? data.slack : data || {};
+        config = saveConfig(dataDir, { slack: slPayload });
+        await slackChannel.start(config, router.handleIncomingSlackMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/slack/test' && method === 'POST') {
+        const slPayload =
+          data?.slack && typeof data.slack === 'object' ? data.slack : data || {};
+        const candidate = normalizeConfig({ slack: slPayload }, config);
+        const info = await slackChannel.testConnection(candidate);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(info),
+        };
+      }
+
+      if (pathname === '/api/slack/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await slackChannel.start(config, router.handleIncomingSlackMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/slack/disconnect' && method === 'POST') {
+        await slackChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/telegram/config' && method === 'POST') {
+        const tgPayload =
+          data?.telegram && typeof data.telegram === 'object' ? data.telegram : data || {};
+        config = saveConfig(dataDir, { telegram: tgPayload });
+        await telegramChannel.start(config, router.handleIncomingTelegramMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/telegram/test' && method === 'POST') {
+        const tgPayload =
+          data?.telegram && typeof data.telegram === 'object' ? data.telegram : data || {};
+        const candidate = normalizeConfig({ telegram: tgPayload }, config);
+        const info = await telegramChannel.testConnection(candidate);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(info),
+        };
+      }
+
+      if (pathname === '/api/telegram/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await telegramChannel.start(config, router.handleIncomingTelegramMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/telegram/disconnect' && method === 'POST') {
+        await telegramChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
       if (pathname === '/api/bindings/delete' && method === 'POST') {
         const chatKey = String(data?.chatKey || '').trim();
         if (!chatKey) {
@@ -633,6 +727,12 @@ export async function createBridgeRuntime({
     if (config?.wecom?.enabled && config?.wecom?.botId && config?.wecom?.secret) {
       await wecomChannel.start(config, router.handleIncomingWecomMessage);
     }
+    if (config?.slack?.enabled && config?.slack?.botToken && config?.slack?.appToken) {
+      await slackChannel.start(config, router.handleIncomingSlackMessage);
+    }
+    if (config?.telegram?.enabled && config?.telegram?.botToken) {
+      await telegramChannel.start(config, router.handleIncomingTelegramMessage);
+    }
   }
 
   async function shutdown() {
@@ -646,6 +746,8 @@ export async function createBridgeRuntime({
     await dingtalkChannel.stop();
     await wechatChannel.stop();
     await wecomChannel.stop();
+    await slackChannel.stop();
+    await telegramChannel.stop();
     await hookServer.close();
   }
 
@@ -739,6 +841,14 @@ export async function startBridgeServer({ port = Number(process.env.PORT || 3849
       ['/api/wecom/disconnect', 'POST'],
       ['/api/wecom/qr/start', 'POST'],
       ['/api/wecom/qr/cancel', 'POST'],
+      ['/api/slack/config', 'POST'],
+      ['/api/slack/test', 'POST'],
+      ['/api/slack/reconnect', 'POST'],
+      ['/api/slack/disconnect', 'POST'],
+      ['/api/telegram/config', 'POST'],
+      ['/api/telegram/test', 'POST'],
+      ['/api/telegram/reconnect', 'POST'],
+      ['/api/telegram/disconnect', 'POST'],
       ['/api/bindings/delete', 'POST'],
     ];
 

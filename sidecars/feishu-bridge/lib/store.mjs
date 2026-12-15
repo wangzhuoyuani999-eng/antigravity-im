@@ -16,6 +16,12 @@ export function makeChatKey({ channel = 'feishu', chatId, rootId = '', threadMod
   if (cleanChannel === 'wecom') {
     return `wecom:${cleanChatId}`;
   }
+  if (cleanChannel === 'slack') {
+    return threadMode && cleanRootId ? `slack:${cleanChatId}:thread:${cleanRootId}` : `slack:${cleanChatId}`;
+  }
+  if (cleanChannel === 'telegram') {
+    return cleanRootId ? `telegram:${cleanChatId}:topic:${cleanRootId}` : `telegram:${cleanChatId}`;
+  }
   if (threadMode && cleanRootId) {
     return `feishu:${cleanChatId}:thread:${cleanRootId}`;
   }

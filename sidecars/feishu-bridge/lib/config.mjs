@@ -56,6 +56,27 @@ export const DEFAULT_CONFIG = Object.freeze({
     defaultProjectId: '',
     turnTimeoutMs: 600000,
   },
+  slack: {
+    enabled: false,
+    botToken: '',
+    appToken: '',
+    groupRequireMention: true,
+    threadMode: true,
+    allowUserIds: [],
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
+  telegram: {
+    enabled: false,
+    botToken: '',
+    apiBaseUrl: 'https://api.telegram.org',
+    groupRequireMention: true,
+    allowUserIds: [],
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
 });
 
 export function resolveDataDir(env = process.env, homeDir = homedir()) {
@@ -329,24 +350,138 @@ function normalizeWecomSection(raw = {}, base = DEFAULT_CONFIG.wecom) {
   };
 }
 
+function normalizeSlackSection(raw = {}, base = DEFAULT_CONFIG.slack) {
+  let botToken = base.botToken || '';
+  if (raw?.clearBotToken === true) {
+    botToken = '';
+  } else if (typeof raw?.botToken === 'string') {
+    const candidate = raw.botToken.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      botToken = candidate;
+    }
+  }
+
+  let appToken = base.appToken || '';
+  if (raw?.clearAppToken === true) {
+    appToken = '';
+  } else if (typeof raw?.appToken === 'string') {
+    const candidate = raw.appToken.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      appToken = candidate;
+    }
+  }
+
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    botToken,
+    appToken,
+    groupRequireMention:
+      typeof raw?.groupRequireMention === 'boolean'
+        ? raw.groupRequireMention
+        : base.groupRequireMention !== false,
+    threadMode:
+      typeof raw?.threadMode === 'boolean' ? raw.threadMode : base.threadMode !== false,
+    allowUserIds:
+      raw?.allowUserIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowUserIds)
+        : normalizeAllowOpenIds(base.allowUserIds),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
+function normalizeTelegramApiBaseUrl(rawUrl, fallback = 'https://api.telegram.org') {
+  const clean = String(rawUrl ?? '').trim().replace(/\/+$/, '');
+  if (!clean) return String(fallback || 'https://api.telegram.org').replace(/\/+$/, '');
+  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+}
+
+function normalizeTelegramSection(raw = {}, base = DEFAULT_CONFIG.telegram) {
+  let botToken = base.botToken || '';
+  if (raw?.clearBotToken === true) {
+    botToken = '';
+  } else if (typeof raw?.botToken === 'string') {
+    const candidate = raw.botToken.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      botToken = candidate;
+    }
+  }
+
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    botToken,
+    apiBaseUrl: normalizeTelegramApiBaseUrl(
+      raw?.apiBaseUrl !== undefined ? raw.apiBaseUrl : base.apiBaseUrl,
+      base.apiBaseUrl || DEFAULT_CONFIG.telegram.apiBaseUrl
+    ),
+    groupRequireMention:
+      typeof raw?.groupRequireMention === 'boolean'
+        ? raw.groupRequireMention
+        : base.groupRequireMention !== false,
+    allowUserIds:
+      raw?.allowUserIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowUserIds)
+        : normalizeAllowOpenIds(base.allowUserIds),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
 export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const baseFeishu = existing?.feishu ?? DEFAULT_CONFIG.feishu;
   const baseQq = existing?.qq ?? DEFAULT_CONFIG.qq;
   const baseDingtalk = existing?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
   const baseWechat = existing?.wechat ?? DEFAULT_CONFIG.wechat;
   const baseWecom = existing?.wecom ?? DEFAULT_CONFIG.wecom;
+  const baseSlack = existing?.slack ?? DEFAULT_CONFIG.slack;
+  const baseTelegram = existing?.telegram ?? DEFAULT_CONFIG.telegram;
   const hasFeishuKey = Boolean(incoming?.feishu && typeof incoming.feishu === 'object');
   const hasQqKey = Boolean(incoming?.qq && typeof incoming.qq === 'object');
   const hasDingtalkKey = Boolean(incoming?.dingtalk && typeof incoming.dingtalk === 'object');
   const hasWechatKey = Boolean(incoming?.wechat && typeof incoming.wechat === 'object');
   const hasWecomKey = Boolean(incoming?.wecom && typeof incoming.wecom === 'object');
-  const isFlatFeishu = !hasFeishuKey && !hasQqKey && !hasDingtalkKey && !hasWechatKey && !hasWecomKey;
+  const hasSlackKey = Boolean(incoming?.slack && typeof incoming.slack === 'object');
+  const hasTelegramKey = Boolean(incoming?.telegram && typeof incoming.telegram === 'object');
+  const isFlatFeishu =
+    !hasFeishuKey &&
+    !hasQqKey &&
+    !hasDingtalkKey &&
+    !hasWechatKey &&
+    !hasWecomKey &&
+    !hasSlackKey &&
+    !hasTelegramKey;
 
   const rawFeishu = hasFeishuKey ? incoming.feishu : isFlatFeishu ? incoming : {};
   const rawQq = hasQqKey ? incoming.qq : {};
   const rawDingtalk = hasDingtalkKey ? incoming.dingtalk : {};
   const rawWechat = hasWechatKey ? incoming.wechat : {};
   const rawWecom = hasWecomKey ? incoming.wecom : {};
+  const rawSlack = hasSlackKey ? incoming.slack : {};
+  const rawTelegram = hasTelegramKey ? incoming.telegram : {};
 
   return {
     feishu: normalizeFeishuSection(rawFeishu, baseFeishu),
@@ -354,6 +489,8 @@ export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
     dingtalk: normalizeDingtalkSection(rawDingtalk, baseDingtalk),
     wechat: normalizeWechatSection(rawWechat, baseWechat),
     wecom: normalizeWecomSection(rawWecom, baseWecom),
+    slack: normalizeSlackSection(rawSlack, baseSlack),
+    telegram: normalizeTelegramSection(rawTelegram, baseTelegram),
   };
 }
 
@@ -382,6 +519,8 @@ export function maskConfigForUi(config) {
   const dingtalk = config?.dingtalk ?? DEFAULT_CONFIG.dingtalk;
   const wechat = config?.wechat ?? DEFAULT_CONFIG.wechat;
   const wecom = config?.wecom ?? DEFAULT_CONFIG.wecom;
+  const slack = config?.slack ?? DEFAULT_CONFIG.slack;
+  const telegram = config?.telegram ?? DEFAULT_CONFIG.telegram;
   return {
     feishu: {
       ...feishu,
@@ -412,6 +551,21 @@ export function maskConfigForUi(config) {
       secret: '',
       hasSecret: Boolean(wecom.secret),
       secretMasked: maskSecret(wecom.secret),
+    },
+    slack: {
+      ...slack,
+      botToken: '',
+      hasBotToken: Boolean(slack.botToken),
+      botTokenMasked: maskSecret(slack.botToken),
+      appToken: '',
+      hasAppToken: Boolean(slack.appToken),
+      appTokenMasked: maskSecret(slack.appToken),
+    },
+    telegram: {
+      ...telegram,
+      botToken: '',
+      hasBotToken: Boolean(telegram.botToken),
+      botTokenMasked: maskSecret(telegram.botToken),
     },
   };
 }
