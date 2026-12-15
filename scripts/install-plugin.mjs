@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -33,11 +34,52 @@ function removeExistingLink(targetPath) {
   return false;
 }
 
+function shouldCopyEntry(src) {
+  const rel = src.slice(REPO_ROOT.length).replace(/\\/g, '/');
+  if (
+    rel === '/.git' ||
+    rel.startsWith('/.git/') ||
+    rel === '/tmp' ||
+    rel.startsWith('/tmp/') ||
+    rel === '/test' ||
+    rel.startsWith('/test/')
+  ) {
+    return false;
+  }
+  if (/^\/[^/]+\.tgz$/i.test(rel)) {
+    return false;
+  }
+  return true;
+}
+
+function installRuntimeDeps(target) {
+  const probePkg = join(target, 'node_modules', '@larksuiteoapi', 'node-sdk');
+  if (existsSync(probePkg)) {
+    return;
+  }
+  console.log(`Installing runtime dependencies in ${target}...`);
+  const isWin = process.platform === 'win32';
+  const npmCmd = isWin ? 'npm.cmd' : 'npm';
+  const res = spawnSync(npmCmd, ['install', '--omit=dev', '--no-audit', '--no-fund'], {
+    cwd: target,
+    stdio: 'inherit',
+    shell: isWin,
+  });
+  if (res.error) {
+    throw res.error;
+  }
+  if (res.status !== 0) {
+    throw new Error(`npm install exited with status ${res.status ?? 1}`);
+  }
+}
+
 function main() {
   const args = new Set(process.argv.slice(2));
   const uninstall = args.has('--uninstall');
-  const copyMode = args.has('--copy');
   const force = args.has('--force');
+  const linkMode = args.has('--link');
+  const copyMode = args.has('--copy') && !linkMode;
+  const noDeps = args.has('--no-deps');
 
   const target = resolvePluginTarget();
 
@@ -78,12 +120,12 @@ function main() {
   if (copyMode) {
     cpSync(REPO_ROOT, target, {
       recursive: true,
-      filter: (src) => {
-        const rel = src.slice(REPO_ROOT.length).replace(/\\/g, '/');
-        return !rel.startsWith('/.git') && !rel.startsWith('/tmp');
-      },
+      filter: shouldCopyEntry,
     });
     console.log(`Copied plugin to ${target}`);
+    if (!noDeps) {
+      installRuntimeDeps(target);
+    }
   } else {
     const linkType = process.platform === 'win32' ? 'junction' : 'dir';
     symlinkSync(REPO_ROOT, target, linkType);
@@ -92,7 +134,9 @@ function main() {
 
   console.log('\nNext steps:');
   console.log('1. Open Antigravity and enable/open the "Antigravity IM" plugin panel.');
-  console.log('2. Fill in your Feishu App ID & App Secret, then click "保存并重连".');
+  console.log(
+    '2. Choose Feishu/Lark, QQ, DingTalk, or WeChat and scan the QR code (or enter credentials) to connect.'
+  );
 }
 
 main();

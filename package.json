@@ -1,16 +1,54 @@
 {
   "name": "antigravity-im",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
-  "description": "Feishu (Lark) IM bridge plugin for Google Antigravity.",
+  "description": "Connect Feishu (Lark), QQ, DingTalk, and WeChat bots to local Google Antigravity conversations via long connection and QR onboarding.",
+  "keywords": [
+    "antigravity",
+    "google-antigravity",
+    "antigravity-plugin",
+    "im",
+    "feishu",
+    "lark",
+    "qq",
+    "dingtalk",
+    "wechat",
+    "bot"
+  ],
+  "homepage": "https://github.com/wangzhuoyuani999-eng/antigravity-im#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wangzhuoyuani999-eng/antigravity-im.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wangzhuoyuani999-eng/antigravity-im/issues"
+  },
   "license": "MIT",
+  "bin": {
+    "antigravity-im": "./bin/cli.mjs"
+  },
+  "files": [
+    "plugin.json",
+    "hooks.json",
+    "assets/",
+    "bin/",
+    "hooks/",
+    "scripts/",
+    "sidecars/",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.0.0"
   },
   "scripts": {
     "dev": "node sidecars/feishu-bridge/main.mjs",
     "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "npm test",
     "install:plugin": "node scripts/install-plugin.mjs",
     "uninstall:plugin": "node scripts/install-plugin.mjs --uninstall",
     "fix:win-wrappers": "node scripts/fix-win-wrappers.mjs"

@@ -123,7 +123,29 @@ Switch to the **微信机器人** tab inside the **Antigravity IM** panel:
 
 ## Installation & Quick Start
 
-### 1. Clone and install dependencies
+### Option 1: Install via npm / npx (Recommended)
+
+Install directly into Antigravity's plugin directory (`~/.gemini/config/plugins/antigravity-im`) without cloning the repo:
+
+```sh
+npx antigravity-im install
+```
+
+Or install the CLI globally:
+
+```sh
+npm install -g antigravity-im
+antigravity-im install
+
+# Other CLI commands:
+antigravity-im uninstall --force
+antigravity-im dev
+antigravity-im fix-win-wrappers --junction C:\workspace\app\antigravity
+```
+
+### Option 2: Install from Source (Development)
+
+#### 1. Clone and install dependencies
 
 ```sh
 git clone https://github.com/wangzhuoyuani999-eng/antigravity-im.git
@@ -131,7 +153,7 @@ cd antigravity-im
 npm install
 ```
 
-### 2. Install into Antigravity's plugin directory
+#### 2. Install into Antigravity's plugin directory
 
 Link this repository to `~/.gemini/config/plugins/antigravity-im` (automatically uses a directory Junction on Windows and a symlink on macOS/Linux):
 
@@ -211,6 +233,7 @@ antigravity-im/
 ├── plugin.json                        # Antigravity plugin manifest
 ├── hooks.json                         # PostToolUse / Stop lifecycle hook registration
 ├── assets/logo.svg                    # Plugin icon
+├── bin/cli.mjs                        # npm CLI entrypoint (install / uninstall / dev / fix-win-wrappers)
 ├── hooks/on-event.mjs                 # Hook forwarder to local sidecar hook server
 ├── scripts/
 │   ├── install-plugin.mjs             # Cross-platform plugin linker / installer

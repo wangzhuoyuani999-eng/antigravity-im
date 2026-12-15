@@ -122,7 +122,29 @@ Sidecar: sidecars/feishu-bridge/main.mjs
 
 ## 安装与快速开始
 
-### 1. 克隆仓库并安装依赖
+### 方式一：通过 npm / npx 一键安装（推荐）
+
+无需手动克隆仓库，直接通过 `npx` 安装到 Antigravity 插件目录（`~/.gemini/config/plugins/antigravity-im`）：
+
+```sh
+npx antigravity-im install
+```
+
+或者全局安装 CLI 工具后执行：
+
+```sh
+npm install -g antigravity-im
+antigravity-im install
+
+# 其他常用 CLI 命令：
+antigravity-im uninstall --force
+antigravity-im dev
+antigravity-im fix-win-wrappers --junction C:\workspace\app\antigravity
+```
+
+### 方式二：源码克隆安装（开发调试）
+
+#### 1. 克隆仓库并安装依赖
 
 ```sh
 git clone https://github.com/wangzhuoyuani999-eng/antigravity-im.git
@@ -130,7 +152,7 @@ cd antigravity-im
 npm install
 ```
 
-### 2. 安装到 Antigravity 插件目录
+#### 2. 安装到 Antigravity 插件目录
 
 将本仓库链接到 `~/.gemini/config/plugins/antigravity-im`（Windows 下自动创建目录 Junction，macOS / Linux 下创建软链接）：
 
@@ -210,6 +232,7 @@ antigravity-im/
 ├── plugin.json                        # Antigravity 插件清单
 ├── hooks.json                         # PostToolUse / Stop 生命周期 Hook 配置
 ├── assets/logo.svg                    # 插件图标
+├── bin/cli.mjs                        # npm CLI 入口（install / uninstall / dev / fix-win-wrappers）
 ├── hooks/on-event.mjs                 # Hook 事件转发脚本
 ├── scripts/
 │   ├── install-plugin.mjs             # 跨平台插件安装 / 卸载脚本
