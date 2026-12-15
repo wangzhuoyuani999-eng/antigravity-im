@@ -4,12 +4,12 @@
 
 # Antigravity IM
 
-为 **Google Antigravity** 打造的 IM 桥接插件 —— 已支持 **飞书 / Lark**、**QQ 机器人**、**钉钉**、**微信**、**企业微信**、**Slack** 与 **Telegram** 长连接 / 长轮询及扫码授权收发消息。
+为 **Google Antigravity** 打造的 IM 桥接插件 —— 已支持 **飞书 / Lark**、**QQ 机器人**、**钉钉**、**微信**、**企业微信**、**Slack**、**Telegram**、**Discord** 与 **WhatsApp** 长连接 / 长轮询及扫码授权收发消息。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-10b981?style=flat-square)](package.json)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#安装与快速开始)
-[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20QQ%20%7C%20DingTalk%20%7C%20WeChat%20%7C%20WeCom%20%7C%20Slack%20%7C%20Telegram-0ea5e9?style=flat-square)](#飞书--lark-开放平台配置)
+[![Channels](https://img.shields.io/badge/channels-9%20IM%20Platforms-0ea5e9?style=flat-square)](#飞书--lark-开放平台配置)
 
 [English](README.md) | 简体中文
 
@@ -21,8 +21,8 @@
 
 ## 核心特性
 
-- **多平台官方长连接 / 长轮询（无需公网 IP）**：原生支持 **飞书 / Lark**（`@larksuiteoapi/node-sdk`）、**QQ 机器人**（`@tencent-connect/qqbot-nodejs`）、**钉钉**（`dingtalk-stream`）、**微信**（腾讯 iLink `getupdates` 长轮询）、**企业微信**（`@wecom/aibot-node-sdk` 智能机器人 WebSocket）、**Slack**（Socket Mode WebSocket）与 **Telegram**（Bot API `getUpdates` 长轮询），无需公网域名、内网穿透或 Webhook 回调地址。
-- **扫码一键连接**：支持直接在控制面板使用手机飞书/Lark、手机 QQ（`@tencent-connect/qqbot-connector`）、手机钉钉、手机微信（`ilinkai.weixin.qq.com`）或手机企业微信（`work.weixin.qq.com`）扫码授权，自动保存凭证并上线，免去手动复制密钥。
+- **多平台官方长连接 / 长轮询（无需公网 IP）**：原生支持 **飞书 / Lark**（`@larksuiteoapi/node-sdk`）、**QQ 机器人**（`@tencent-connect/qqbot-nodejs`）、**钉钉**（`dingtalk-stream`）、**微信**（腾讯 iLink `getupdates` 长轮询）、**企业微信**（`@wecom/aibot-node-sdk` 智能机器人 WebSocket）、**Slack**（Socket Mode WebSocket）、**Telegram**（Bot API `getUpdates` 长轮询）、**Discord**（Gateway v10 WebSocket）与 **WhatsApp**（`@whiskeysockets/baileys` 已关联设备），无需公网域名、内网穿透或 Webhook 回调地址。
+- **扫码一键连接**：支持直接在控制面板使用手机飞书/Lark、手机 QQ（`@tencent-connect/qqbot-connector`）、手机钉钉、手机微信（`ilinkai.weixin.qq.com`）、手机企业微信（`work.weixin.qq.com`）或手机 WhatsApp（已关联的设备）扫码授权，自动保存凭证并上线。
 - **支持飞书国内版与 Lark 国际版**：可在控制面板中一键切换 `feishu`（飞书）与 `lark`（Lark）平台区域。
 - **私聊与群聊智能路由**：支持单聊直接对话与群聊 `@机器人` 触发（默认仅在 `@机器人` 时响应，也可关闭限制响应全群消息）。
 - **可选话题（Thread）隔离**：开启飞书 Thread 模式后，按话题 `root_id` 自动隔离并绑定独立的 Antigravity 会话。
@@ -36,14 +36,12 @@
 ## 架构概览
 
 ```text
-飞书 / Lark 客户端 (私聊 / 群聊 @机器人 / 话题) ──┐
-QQ 客户端 (C2C 单聊 / 群聊 @机器人)              ──┼─► 官方 WS / Stream / Socket Mode / 长轮询 (无需公网 IP)
-钉钉客户端 (私聊 / 群聊 @机器人)                  ──┤
-微信与企业微信客户端 (iLink / AI Bot WS)          ──┤
-Slack 与 Telegram 客户端 (Socket Mode / 长轮询)   ──┘
-                                                  ▼
+飞书 / Lark / QQ / DingTalk 客户端                 ──┐
+微信与企业微信客户端 (iLink / AI Bot WS)           ──┼─► 官方 WS / Stream / Gateway / 长轮询 (无需公网 IP)
+Slack / Telegram / Discord / WhatsApp 客户端       ──┘
+                                                   ▼
 Sidecar: sidecars/feishu-bridge/main.mjs
-   ├── 控制台 Web UI (7 大平台标签页、扫码绑定、实时模型列表、会话绑定、日志)
+   ├── 控制台 Web UI (9 大平台标签页、扫码绑定、实时模型列表、会话绑定、日志)
    ├── 模型目录: LanguageServerService/GetCascadeModelConfigData
    ├── 创建会话: ConversationService/CreateConversation (回退: agentapi new-conversation)
    ├── 多轮续写: agentapi send-message --as-user <conversationId> <text>
@@ -58,7 +56,7 @@ Sidecar: sidecars/feishu-bridge/main.mjs
 
 - 本地已安装 **Google Antigravity**
 - **Node.js `>= 22.0.0`**
-- 拥有任意已支持平台（**飞书 / Lark**、**QQ**、**钉钉**、**微信**、**企业微信**、**Slack** 或 **Telegram**）的账号
+- 拥有任意已支持平台（**飞书 / Lark**、**QQ**、**钉钉**、**微信**、**企业微信**、**Slack**、**Telegram**、**Discord** 或 **WhatsApp**）的账号
 
 ---
 
@@ -153,6 +151,26 @@ Sidecar: sidecars/feishu-bridge/main.mjs
 
 ---
 
+## Discord 与 WhatsApp 接入配置
+
+### Discord（Gateway v10 WebSocket）
+
+在 **Antigravity IM** 控制面板切换到 **「Discord」** 标签页：
+
+1. 在 Discord Developer Portal 创建应用与机器人并获取 **Bot Token**。
+2. 在 **Bot → Privileged Gateway Intents** 中开启 **MESSAGE CONTENT INTENT**。
+3. 在 **Discord** 标签页填入 **Bot Token**，点击 **测试凭证** 或 **保存并重连**。支持私聊、频道 `@机器人` 触发、用户白名单，以及在任务执行期间实时编辑消息展示工具调用进度。
+
+### WhatsApp（Baileys 已关联设备）
+
+在 **Antigravity IM** 控制面板切换到 **「WhatsApp」** 标签页：
+
+1. 点击 **「生成 WhatsApp 绑定二维码」**，使用手机端 **WhatsApp → 已关联的设备** 扫描页面展示的二维码。
+2. 关联成功后认证状态会自动保存在 `$ANTIGRAVITY_IM_DATA_DIR/whatsapp-auth/` 目录中。
+3. 建议保持默认勾选 **「仅本人 / 白名单可用」**，仅响应你在「给自己发消息（Message Yourself）」对话或 `allowNumbers` 白名单手机号发来的指令，避免误回复其他联系人或群聊。
+
+---
+
 ## 安装与快速开始
 
 ### 方式一：通过 npm / npx 一键安装（推荐）
@@ -209,7 +227,7 @@ npm run uninstall:plugin
 ### 3. 配置凭证并启动连接
 
 1. 打开 **Antigravity**，在 Customizations 中确认已启用 **Antigravity IM**，并打开 **Antigravity IM** 侧边控制面板。
-2. 切换到任一通道标签页（**飞书 / Lark**、**QQ 机器人**、**钉钉机器人**、**微信机器人**、**企业微信**、**Slack** 或 **Telegram**），直接扫码一键授权绑定，或手动填写应用凭证。
+2. 切换到任一通道标签页（**飞书 / Lark**、**QQ 机器人**、**钉钉机器人**、**微信机器人**、**企业微信**、**Slack**、**Telegram**、**Discord** 或 **WhatsApp**），扫码授权绑定或手动填写应用凭证。
 3. 若为手动配置，点击 **测试凭证** 或 **保存并重连** 即可上线。
 
 ### 4. 独立调试模式（脱离宿主运行）
@@ -225,7 +243,7 @@ npm run dev
 
 ## 斜杠命令
 
-在任意已连接的通道（**飞书 / Lark**、**QQ**、**钉钉**、**微信**、**企业微信**、**Slack** 或 **Telegram** 的单聊或群聊 `@机器人`）中直接发送以下命令：
+在任意已连接的通道（**飞书 / Lark**、**QQ**、**钉钉**、**微信**、**企业微信**、**Slack**、**Telegram**、**Discord** 或 **WhatsApp** 的单聊或群聊 `@机器人`）中直接发送以下命令：
 
 | 命令 | 说明 |
 | --- | --- |
@@ -243,8 +261,9 @@ npm run dev
 
 插件的所有本地配置、会话绑定和运行时密钥均保存在 `$ANTIGRAVITY_APP_DATA_DIR/antigravity-im/` 目录下（默认 `~/.gemini/antigravity/antigravity-im/`）：
 
-- `config.json`（`0600` 权限）— `feishu`、`qq`、`dingtalk`、`wechat`、`wecom`、`slack` 与 `telegram` 配置段（凭证、白名单、`defaultModel`、`defaultProjectId`、`turnTimeoutMs` 等）。
-- `bindings.json`（`0600` 权限）— 聊天键（`feishu:...`、`qq:...`、`dingtalk:...`、`wechat:<userId>`、`wecom:...`、`slack:<channel>[:thread:<ts>]`、`telegram:<chatId>[:topic:<tid>]`）与 Antigravity `conversationId` 的持久化映射。
+- `config.json`（`0600` 权限）— `feishu`、`qq`、`dingtalk`、`wechat`、`wecom`、`slack`、`telegram`、`discord` 与 `whatsapp` 配置段（凭证、白名单、`defaultModel`、`defaultProjectId`、`turnTimeoutMs` 等）。
+- `bindings.json`（`0600` 权限）— 聊天键（`feishu:...`、`qq:...`、`dingtalk:...`、`wechat:...`、`wecom:...`、`slack:...`、`telegram:...`、`discord:...`、`whatsapp:...`）与 Antigravity `conversationId` 的持久化映射。
+- `whatsapp-auth/` — Baileys 多文件关联设备认证目录（WhatsApp 扫码关联后自动生成）。
 - `runtime.json`（`0600` 权限）— 本地 Hook 接收服务的随机端口与 Bearer 鉴权令牌，供 `hooks/on-event.mjs` 转发事件使用。
 
 ### 支持的环境变量
@@ -291,6 +310,8 @@ antigravity-im/
 │       ├── wecom-qr.mjs               # 企业微信扫码一键注册管理器
 │       ├── slack-channel.mjs          # Slack Socket Mode WebSocket 与 Web API 封装
 │       ├── telegram-channel.mjs       # Telegram Bot API 长轮询与 editMessageText 封装
+│       ├── discord-channel.mjs        # Discord Gateway v10 WebSocket 与 REST 回复封装
+│       ├── whatsapp-channel.mjs       # WhatsApp Baileys 已关联设备长连接与扫码管理器
 │       ├── hook-server.mjs            # 本地鉴权 Hook 接收服务
 │       ├── router.mjs                 # 多通道消息队列、任务生命周期与回复路由
 │       ├── store.mjs                  # 会话绑定持久化存储
@@ -311,7 +332,7 @@ npm test
 - **消息类型**：当前支持 **文本 (`text`)** 与 **富文本 (`post`)** 消息；图片、文件、语音等附件暂未接入。
 - **进度展示**：通过 `PostToolUse` 与 `Stop` 事件更新卡片进度，并非逐 Token 流式输出。
 - **权限审批**：后台会话遵循本地 Antigravity 权限策略；如触发需要人工确认的交互审批，需回到桌面端处理。
-- **多平台扩展**：目前已支持 **飞书 / Lark**、**QQ 机器人**、**钉钉**、**微信**、**企业微信**、**Slack** 与 **Telegram**；下一批次将继续接入 **Discord** 与 **WhatsApp**。
+- **多平台覆盖**：目前已支持 **飞书 / Lark**、**QQ 机器人**、**钉钉**、**微信**、**企业微信**、**Slack**、**Telegram**、**Discord** 与 **WhatsApp** 共九大平台。
 
 ---
 
