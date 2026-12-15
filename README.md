@@ -4,12 +4,12 @@
 
 # Antigravity IM
 
-Connect IM platforms to local **Google Antigravity** conversations — supporting **Feishu / Lark**, **QQ Bot**, **DingTalk**, **WeChat**, and **WeCom** via WebSocket / Stream / iLink connections and QR-code onboarding.
+Connect IM platforms to local **Google Antigravity** conversations — supporting **Feishu / Lark**, **QQ Bot**, **DingTalk**, **WeChat**, **WeCom**, **Slack**, and **Telegram** via long connections/polling and QR-code onboarding.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-10b981?style=flat-square)](package.json)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#installation--quick-start)
-[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20Lark%20%7C%20QQ%20%7C%20DingTalk%20%7C%20WeChat%20%7C%20WeCom-0ea5e9?style=flat-square)](#feishu--lark-open-platform-setup)
+[![Channels](https://img.shields.io/badge/channels-Feishu%20%7C%20QQ%20%7C%20DingTalk%20%7C%20WeChat%20%7C%20WeCom%20%7C%20Slack%20%7C%20Telegram-0ea5e9?style=flat-square)](#feishu--lark-open-platform-setup)
 
 English | [简体中文](README.zh-CN.md)
 
@@ -21,7 +21,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Multi-Channel Persistent Connections (No Public IP Needed)**: Connects directly to **Feishu / Lark** (`@larksuiteoapi/node-sdk`), **QQ Bot** (`@tencent-connect/qqbot-nodejs`), **DingTalk** (`dingtalk-stream`), **WeChat** (Tencent iLink `getupdates` long-polling), and **WeCom** (`@wecom/aibot-node-sdk` AI Bot WebSocket) — no public webhook URL, reverse proxy, or tunneling required.
+- **Multi-Channel Persistent Connections (No Public IP Needed)**: Connects directly to **Feishu / Lark** (`@larksuiteoapi/node-sdk`), **QQ Bot** (`@tencent-connect/qqbot-nodejs`), **DingTalk** (`dingtalk-stream`), **WeChat** (Tencent iLink `getupdates` long-polling), **WeCom** (`@wecom/aibot-node-sdk` AI Bot WebSocket), **Slack** (Socket Mode WebSocket), and **Telegram** (Bot API `getUpdates` long-polling) — no public webhook URL, reverse proxy, or tunneling required.
 - **QR-Code One-Click Onboarding**: Scan a QR code in the control panel with mobile Feishu/Lark, mobile QQ (`@tencent-connect/qqbot-connector`), mobile DingTalk, mobile WeChat (`ilinkai.weixin.qq.com`), or mobile WeCom (`work.weixin.qq.com`) to bind a bot automatically without copying secrets manually.
 - **Feishu (CN) & Lark (Global)**: Switch seamlessly between `feishu` (China) and `lark` (International) domains from the sidecar panel.
 - **Private Chats & Group Routing**: Supports 1:1 direct messages (`p2p`) and group chats (`@bot` mention required by default, with an option to respond to all group messages).
@@ -37,13 +37,13 @@ English | [简体中文](README.zh-CN.md)
 
 ```text
 Feishu / Lark Client (DM / Group @bot / Thread)  ──┐
-QQ Client (C2C DM / Group @bot)                   ──┼─► Official WS / Stream / iLink Long-Poll (no public IP)
+QQ Client (C2C DM / Group @bot)                   ──┼─► Official WS / Stream / Socket Mode / Long-Poll (no public IP)
 DingTalk Client (DM / Group @bot)                 ──┤
-WeChat Client (iLink 1:1 DM)                      ──┤
-WeCom Client (AI Bot DM / Group @bot)             ──┘
+WeChat & WeCom Clients (iLink / AI Bot WS)        ──┤
+Slack & Telegram Clients (Socket Mode / getUpdates)─┘
                                                     ▼
 Sidecar: sidecars/feishu-bridge/main.mjs
-   ├── Aux Pane Web UI (Feishu, QQ, DingTalk, WeChat & WeCom tabs, QR onboarding, live Antigravity model catalog, bindings, logs)
+   ├── Aux Pane Web UI (7 channel tabs, QR onboarding, live Antigravity model catalog, bindings, logs)
    ├── Model Catalog: LanguageServerService/GetCascadeModelConfigData
    ├── New Conversation: ConversationService/CreateConversation (fallback: agentapi new-conversation)
    ├── Multi-Turn Follow-up: agentapi send-message --as-user <conversationId> <text>
@@ -58,7 +58,7 @@ Sidecar: sidecars/feishu-bridge/main.mjs
 
 - **Google Antigravity** installed locally
 - **Node.js `>= 22.0.0`**
-- An account on any supported IM platform (**Feishu / Lark**, **QQ**, **DingTalk**, **WeChat**, or **WeCom** — one-click QR-code onboarding is supported on all five channels)
+- An account on any supported IM platform (**Feishu / Lark**, **QQ**, **DingTalk**, **WeChat**, **WeCom**, **Slack**, or **Telegram**)
 
 ---
 
@@ -133,6 +133,27 @@ Supports both 1:1 chats (`single`) and group `@bot` messages, with live streamin
 
 ---
 
+## Slack & Telegram Setup
+
+### Slack (Socket Mode)
+
+Switch to the **Slack** tab inside the **Antigravity IM** panel:
+
+1. Create a Slack App and enable **Socket Mode** to generate an **App-Level Token** (`xapp-...`) with `connections:write`.
+2. Add a Bot User and grant OAuth scopes (`chat:write`, `im:history`, `im:read`, `app_mentions:read`, plus `channels:history` / `groups:history` if using channels), then install the app to get your **Bot User OAuth Token** (`xoxb-...`).
+3. Subscribe to Socket Mode events: `message.im`, `app_mention` (and optionally `message.channels` / `message.groups`).
+4. Enter both tokens in the **Slack** tab, optionally toggle **Thread isolation**, and click **Test Credentials** or **Save & Reconnect**. Supports live progress editing via `chat.update`.
+
+### Telegram (Bot API Long-Polling)
+
+Switch to the **Telegram** tab inside the **Antigravity IM** panel:
+
+1. Create a bot via `@BotFather` and copy the **Bot Token**.
+2. Enter the **Bot Token** (and optional custom `API Base URL` proxy) in the **Telegram** tab and click **Test Credentials** or **Save & Reconnect**.
+3. Supports 1:1 DMs, group `@bot` / reply-to-bot / `/cmd@bot` triggers, topic (`message_thread_id`) isolation, and live progress editing via `editMessageText`.
+
+---
+
 ## Installation & Quick Start
 
 ### Option 1: Install via npm / npx (Recommended)
@@ -189,7 +210,7 @@ npm run uninstall:plugin
 ### 3. Configure and connect
 
 1. Open **Antigravity**, ensure **Antigravity IM** is enabled in Customizations, and open the **Antigravity IM** side panel.
-2. Switch to any of the 5 channel tabs (**Feishu / Lark**, **QQ**, **DingTalk**, **WeChat**, or **WeCom**) and scan the QR code for one-click binding — or enter your bot credentials manually.
+2. Switch to any of the channel tabs (**Feishu / Lark**, **QQ**, **DingTalk**, **WeChat**, **WeCom**, **Slack**, or **Telegram**) and scan the QR code for one-click binding — or enter your bot credentials manually.
 3. Click **Test Credentials** (`测试凭证`) or **Save & Reconnect** (`保存并重连`) if configuring manually.
 
 ### 4. Standalone development mode
@@ -205,7 +226,7 @@ npm run dev
 
 ## Slash Commands
 
-Send these commands directly in any connected channel (DM or `@bot` group chat across **Feishu / Lark**, **QQ**, **DingTalk**, **WeChat**, or **WeCom**):
+Send these commands directly in any connected channel (DM or `@bot` group chat across **Feishu / Lark**, **QQ**, **DingTalk**, **WeChat**, **WeCom**, **Slack**, or **Telegram**):
 
 | Command | Description |
 | --- | --- |
@@ -223,8 +244,8 @@ Send these commands directly in any connected channel (DM or `@bot` group chat a
 
 All local configuration, chat bindings, and runtime hook tokens are stored locally under `$ANTIGRAVITY_APP_DATA_DIR/antigravity-im/` (defaults to `~/.gemini/antigravity/antigravity-im/`):
 
-- `config.json` (`0600`) — `feishu`, `qq`, `dingtalk`, `wechat`, and `wecom` credentials & settings (`appId`/`clientId`/`botId`, secrets/tokens, allowlists, `defaultModel`, `defaultProjectId`, `turnTimeoutMs`).
-- `bindings.json` (`0600`) — Persistent mapping between chat keys (`feishu:<chatId>`, `feishu:<chatId>:thread:<rootId>`, `qq:c2c:<openid>`, `qq:group:<groupOpenid>`, `dingtalk:p2p:<cid>`, `dingtalk:group:<cid>`, `wechat:<userId>`, `wecom:p2p:<userid>`, `wecom:group:<chatid>`) and Antigravity `conversationId`.
+- `config.json` (`0600`) — `feishu`, `qq`, `dingtalk`, `wechat`, `wecom`, `slack`, and `telegram` credentials & settings (tokens/secrets, allowlists, `defaultModel`, `defaultProjectId`, `turnTimeoutMs`).
+- `bindings.json` (`0600`) — Persistent mapping between chat keys (`feishu:...`, `qq:...`, `dingtalk:...`, `wechat:<userId>`, `wecom:...`, `slack:<channel>[:thread:<ts>]`, `telegram:<chatId>[:topic:<tid>]`) and Antigravity `conversationId`.
 - `runtime.json` (`0600`) — Ephemeral localhost hook server port and Bearer token used by `hooks/on-event.mjs`.
 
 ### Environment Variables
@@ -269,6 +290,8 @@ antigravity-im/
 │       ├── wechat-qr.mjs              # WeChat iLink QR-code onboarding manager
 │       ├── wecom-channel.mjs          # WeCom AI Bot WSClient wrapper & replyStream helper
 │       ├── wecom-qr.mjs               # WeCom AI Bot QR-code onboarding manager
+│       ├── slack-channel.mjs          # Slack Socket Mode WebSocket & Web API wrapper
+│       ├── telegram-channel.mjs       # Telegram Bot API long-polling & editMessageText wrapper
 │       ├── hook-server.mjs            # Local authenticated hook receiver
 │       ├── router.mjs                 # Multi-channel message queue, turn lifecycle & reply router
 │       ├── store.mjs                  # Chat-to-conversation binding store
@@ -289,7 +312,7 @@ npm test
 - **Message types**: Currently supports **text** (`text`) and **rich text** (`post`) messages; image, file, and audio attachments are not yet supported.
 - **Progress delivery**: Updates are pushed on `PostToolUse` and `Stop` events rather than token-by-token streaming.
 - **Permission prompts**: Background turns follow your local Antigravity permission policies; interactive approval prompts must be handled in the Antigravity desktop UI.
-- **More IM channels**: **Feishu / Lark**, **QQ Bot**, **DingTalk**, **WeChat**, and **WeCom** are supported today; additional platforms (e.g., Slack, Telegram, Discord) are planned on the roadmap.
+- **More IM channels**: **Feishu / Lark**, **QQ Bot**, **DingTalk**, **WeChat**, **WeCom**, **Slack**, and **Telegram** are supported today; **Discord** and **WhatsApp** are up next.
 
 ---
 
