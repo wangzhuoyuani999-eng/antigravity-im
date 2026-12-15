@@ -7,6 +7,7 @@ import {
   readLatestStepIndex,
   resolveTranscriptPaths,
 } from './transcript.mjs';
+import { normalizeWhatsappNumber } from './whatsapp-channel.mjs';
 
 function makeTitleFromPrompt(text, prefix = 'Feishu') {
   const singleLine = String(text || '').replace(/\s+/g, ' ').trim();
@@ -36,6 +37,8 @@ export function createRouter({
   wecomChannel = null,
   slackChannel = null,
   telegramChannel = null,
+  discordChannel = null,
+  whatsappChannel = null,
   getModelCatalog = async () => ({ models: [], defaultModelId: '' }),
   appDataDir = '',
   pollIntervalMs = 2500,
@@ -117,6 +120,19 @@ export function createRouter({
     await telegramChannel.sendMessage(chatId, text, { replyToMessageId, messageThreadId });
   }
 
+  async function editOrSendDiscord(chatId, placeholderMessageId, content, { replyToMessageId = '' } = {}) {
+    if (!discordChannel) return;
+    if (placeholderMessageId) {
+      try {
+        await discordChannel.editMessage(chatId, placeholderMessageId, content);
+        return;
+      } catch {
+        // Fall back to sending a new message
+      }
+    }
+    await discordChannel.sendMessage(chatId, content, { replyToMessageId });
+  }
+
   async function finalizeTurn(turn, hookTranscriptPath = '') {
     if (turn.settled) return;
     turn.settled = true;
@@ -174,6 +190,17 @@ export function createRouter({
             turn.placeholderMessageId,
             '任务已结束，但未能从本地 transcript 中读取到助手文本回复。',
             { messageThreadId: turn.threadId }
+          );
+        } else if (turn.platform === 'discord') {
+          await editOrSendDiscord(
+            turn.chatId,
+            turn.placeholderMessageId,
+            '任务已结束，但未能从本地 transcript 中读取到助手文本回复。'
+          );
+        } else if (turn.platform === 'whatsapp') {
+          await whatsappChannel?.sendText?.(
+            turn.chatId,
+            '任务已结束，但未能从本地 transcript 中读取到助手文本回复。'
           );
         } else {
           await feishuChannel.patchCard(
@@ -305,6 +332,37 @@ export function createRouter({
         return;
       }
 
+      if (turn.platform === 'discord') {
+        const chunks = chunkMarkdown(reply.content, 1900);
+        await editOrSendDiscord(turn.chatId, turn.placeholderMessageId, chunks[0]);
+        for (let i = 1; i < chunks.length; i++) {
+          await discordChannel.sendMessage(turn.chatId, chunks[i]);
+        }
+        addLog('info', 'Delivered reply to Discord', {
+          chatKey: turn.chatKey,
+          conversationId: turn.conversationId,
+          chunks: chunks.length,
+        });
+        turn.resolve();
+        return;
+      }
+
+      if (turn.platform === 'whatsapp') {
+        const chunks = chunkMarkdown(reply.content, 3500);
+        for (let i = 0; i < chunks.length; i++) {
+          const textChunk =
+            chunks.length > 1 ? `[${i + 1}/${chunks.length}]\n${chunks[i]}` : chunks[i];
+          await whatsappChannel.sendText(turn.chatId, textChunk);
+        }
+        addLog('info', 'Delivered reply to WhatsApp', {
+          chatKey: turn.chatKey,
+          conversationId: turn.conversationId,
+          chunks: chunks.length,
+        });
+        turn.resolve();
+        return;
+      }
+
       const chunks = chunkMarkdown(reply.content, 10000);
       const footer = [
         `会话: ${turn.conversationId.slice(0, 8)}`,
@@ -383,6 +441,17 @@ export function createRouter({
             `回复发送失败: ${err instanceof Error ? err.message : String(err)}`,
             { messageThreadId: turn.threadId }
           );
+        } else if (turn.platform === 'discord') {
+          await editOrSendDiscord(
+            turn.chatId,
+            turn.placeholderMessageId,
+            `回复发送失败: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } else if (turn.platform === 'whatsapp') {
+          await whatsappChannel?.sendText?.(
+            turn.chatId,
+            `回复发送失败: ${err instanceof Error ? err.message : String(err)}`
+          );
         } else {
           await feishuChannel.patchCard(
             turn.cardMessageId,
@@ -442,6 +511,17 @@ export function createRouter({
           turn.placeholderMessageId,
           `❌ Antigravity 处理失败: ${errorMessage}`,
           { messageThreadId: turn.threadId }
+        );
+      } else if (turn.platform === 'discord') {
+        await editOrSendDiscord(
+          turn.chatId,
+          turn.placeholderMessageId,
+          `❌ Antigravity 处理失败: ${errorMessage}`
+        );
+      } else if (turn.platform === 'whatsapp') {
+        await whatsappChannel?.sendText?.(
+          turn.chatId,
+          `❌ Antigravity 处理失败: ${errorMessage}`
         );
       } else {
         await feishuChannel.patchCard(
@@ -594,10 +674,30 @@ export function createRouter({
       if (toolName) {
         turn.tools.push(toolName);
       }
-      if (turn.platform === 'qq' || turn.platform === 'dingtalk' || turn.platform === 'wechat') {
+      if (
+        turn.platform === 'qq' ||
+        turn.platform === 'dingtalk' ||
+        turn.platform === 'wechat' ||
+        turn.platform === 'whatsapp'
+      ) {
         return;
       }
       const now = Date.now();
+      if (turn.platform === 'discord') {
+        if (turn.placeholderMessageId && now - turn.lastProgressAt >= progressThrottleMs) {
+          turn.lastProgressAt = now;
+          try {
+            await discordChannel?.editMessage?.(
+              turn.chatId,
+              turn.placeholderMessageId,
+              formatProgressBody(turn)
+            );
+          } catch {
+            // Ignore Discord rate limit
+          }
+        }
+        return;
+      }
       if (turn.platform === 'wecom') {
         if (turn.streamId && turn.frame && now - turn.lastProgressAt >= progressThrottleMs) {
           turn.lastProgressAt = now;
@@ -2011,6 +2111,418 @@ export function createRouter({
     await nextTask;
   }
 
+  async function executeDiscordTurn({ chatKey, evt, text }) {
+    if (!discordChannel) return;
+    const config = getConfig();
+    const dcCfg = config?.discord || {};
+    const binding = store.get(chatKey);
+    const catalogDefault =
+      !binding?.model && !dcCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || dcCfg.defaultModel || catalogDefault || 'flash';
+
+    let placeholderMessageId = '';
+    try {
+      const placeholder = await discordChannel.sendMessage(
+        evt.chatId,
+        '⏳ Antigravity 思考中...',
+        { replyToMessageId: evt.messageId }
+      );
+      placeholderMessageId = placeholder?.messageId || '';
+    } catch {
+      // Best-effort ack
+    }
+
+    let conversationId = binding?.conversationId || '';
+    let baselineStepIndex = -1;
+
+    try {
+      if (conversationId) {
+        const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+        baselineStepIndex = readLatestStepIndex(paths);
+        await agyClient.sendUserMessage({
+          conversationId,
+          content: text,
+          model,
+        });
+      } else {
+        const created = await agyClient.createConversation({
+          prompt: text,
+          title: makeTitleFromPrompt(text, 'Discord'),
+          model,
+          projectId: dcCfg.defaultProjectId || '',
+          tags: ['antigravity-im', 'discord'],
+        });
+        conversationId = created.conversationId;
+        store.set(chatKey, {
+          conversationId,
+          title: makeTitleFromPrompt(text, 'Discord'),
+          model,
+          messageCount: 0,
+        });
+      }
+    } catch (err) {
+      addLog('error', `Failed to dispatch Discord message to Antigravity: ${err?.message || err}`, {
+        chatKey,
+        conversationId,
+      });
+      try {
+        await editOrSendDiscord(
+          evt.chatId,
+          placeholderMessageId,
+          `发送给 Antigravity 失败: ${err instanceof Error ? err.message : String(err)}`,
+          { replyToMessageId: evt.messageId }
+        );
+      } catch {
+        // Ignore error reply failure
+      }
+      return;
+    }
+
+    addLog('info', 'Dispatched Discord prompt to Antigravity', { chatKey, conversationId });
+
+    await new Promise((resolve) => {
+      const turn = {
+        platform: 'discord',
+        chatKey,
+        chatId: evt.chatId,
+        placeholderMessageId,
+        conversationId,
+        cardMessageId: '',
+        baselineStepIndex,
+        tools: [],
+        lastProgressAt: 0,
+        settled: false,
+        resolve,
+        pollTimer: null,
+        timeoutTimer: null,
+      };
+
+      activeTurns.set(conversationId, turn);
+
+      const timeoutMs = Number(dcCfg.turnTimeoutMs) || 600000;
+      turn.timeoutTimer = setTimeout(() => {
+        void failTurn(turn, `等待 Antigravity 回复超时（>${Math.round(timeoutMs / 1000)}s）。`);
+      }, timeoutMs);
+      turn.timeoutTimer.unref?.();
+
+      turn.pollTimer = setInterval(async () => {
+        if (turn.settled) return;
+        try {
+          if (agyClient.isLsAvailable()) {
+            const conv = await agyClient.getConversation(conversationId);
+            if (conv?.state?.runState === 'RUN_STATE_IDLE') {
+              const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+              const reply = await extractLatestAssistantReply(paths, {
+                afterStepIndex: turn.baselineStepIndex,
+                retryCount: 1,
+                retryDelayMs: 0,
+              });
+              if (reply?.content) {
+                void finalizeTurn(turn, '');
+              }
+            }
+          }
+        } catch {
+          // Poller is best-effort fallback
+        }
+      }, pollIntervalMs);
+      turn.pollTimer.unref?.();
+    });
+  }
+
+  async function handleIncomingDiscordMessage(evt) {
+    if (!evt || !discordChannel) return;
+    const config = getConfig();
+    const dcCfg = config?.discord || {};
+    const status = discordChannel.getStatus();
+
+    if (evt.chatType === 'group' && dcCfg.groupRequireMention !== false && !evt.isMentioned) {
+      return;
+    }
+
+    const allowList = Array.isArray(dcCfg.allowUserIds) ? dcCfg.allowUserIds : [];
+    const senderUsername = String(evt.senderUsername || '').trim();
+    const isAllowed =
+      allowList.length === 0 ||
+      allowList.includes(evt.senderId) ||
+      (senderUsername && allowList.includes(senderUsername));
+    if (!isAllowed) {
+      addLog('warn', `Blocked unauthorized Discord sender ${evt.senderId}`, {
+        chatId: evt.chatId,
+      });
+      try {
+        await discordChannel.sendMessage(
+          evt.chatId,
+          `未授权访问：你的用户 ID (${evt.senderId || 'unknown'}) 不在允许列表中，请在 Antigravity IM 设置面板中添加。`,
+          { replyToMessageId: evt.messageId }
+        );
+      } catch {
+        // Ignore unauthorized reply error
+      }
+      return;
+    }
+
+    const text = String(evt.text || '').trim();
+    if (!text) return;
+
+    const chatKey = makeChatKey({
+      channel: 'discord',
+      chatId: `${evt.chatType || 'p2p'}:${evt.chatId}`,
+    });
+
+    const cmdResult = await handleCommand({
+      text,
+      chatKey,
+      store,
+      agyClient,
+      config,
+      channel: 'discord',
+      channelStatus: status,
+      feishuStatus: feishuChannel.getStatus(),
+      sessionCache,
+      getModelCatalog,
+      modelCache,
+    });
+
+    if (cmdResult.handled) {
+      addLog('info', `Executed command in ${chatKey}`, { command: text.split(/\s+/)[0] });
+      const replyBody = cmdResult.text || cardToPlainText(cmdResult.card);
+      if (replyBody) {
+        await discordChannel.sendMessage(evt.chatId, replyBody, {
+          replyToMessageId: evt.messageId,
+        });
+      }
+      return;
+    }
+
+    const activeCount = inFlightCounts.get(chatKey) || 0;
+    if (activeCount > 0) {
+      try {
+        await discordChannel.sendMessage(
+          evt.chatId,
+          '⏳ 当前会话上一条任务仍在处理中，已加入排队等待执行...',
+          { replyToMessageId: evt.messageId }
+        );
+      } catch {
+        // Best-effort queue notice
+      }
+    }
+
+    inFlightCounts.set(chatKey, activeCount + 1);
+    const prevQueue = chatQueues.get(chatKey) || Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => executeDiscordTurn({ chatKey, evt, text }))
+      .finally(() => {
+        const remaining = (inFlightCounts.get(chatKey) || 1) - 1;
+        if (remaining <= 0) {
+          inFlightCounts.delete(chatKey);
+        } else {
+          inFlightCounts.set(chatKey, remaining);
+        }
+      });
+
+    chatQueues.set(chatKey, nextTask);
+    await nextTask;
+  }
+
+  async function executeWhatsappTurn({ chatKey, evt, text }) {
+    if (!whatsappChannel) return;
+    const config = getConfig();
+    const waCfg = config?.whatsapp || {};
+    const binding = store.get(chatKey);
+    const catalogDefault =
+      !binding?.model && !waCfg.defaultModel
+        ? (await getModelCatalog().catch(() => null))?.defaultModelId || ''
+        : '';
+    const model = binding?.model || waCfg.defaultModel || catalogDefault || 'flash';
+
+    try {
+      await whatsappChannel.sendText(evt.chatId, '⏳ Antigravity 思考中...');
+    } catch {
+      // Best-effort ack
+    }
+
+    let conversationId = binding?.conversationId || '';
+    let baselineStepIndex = -1;
+
+    try {
+      if (conversationId) {
+        const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+        baselineStepIndex = readLatestStepIndex(paths);
+        await agyClient.sendUserMessage({
+          conversationId,
+          content: text,
+          model,
+        });
+      } else {
+        const created = await agyClient.createConversation({
+          prompt: text,
+          title: makeTitleFromPrompt(text, 'WhatsApp'),
+          model,
+          projectId: waCfg.defaultProjectId || '',
+          tags: ['antigravity-im', 'whatsapp'],
+        });
+        conversationId = created.conversationId;
+        store.set(chatKey, {
+          conversationId,
+          title: makeTitleFromPrompt(text, 'WhatsApp'),
+          model,
+          messageCount: 0,
+        });
+      }
+    } catch (err) {
+      addLog('error', `Failed to dispatch WhatsApp message to Antigravity: ${err?.message || err}`, {
+        chatKey,
+        conversationId,
+      });
+      try {
+        await whatsappChannel.sendText(
+          evt.chatId,
+          `发送给 Antigravity 失败: ${err instanceof Error ? err.message : String(err)}`
+        );
+      } catch {
+        // Ignore error reply failure
+      }
+      return;
+    }
+
+    addLog('info', 'Dispatched WhatsApp prompt to Antigravity', { chatKey, conversationId });
+
+    await new Promise((resolve) => {
+      const turn = {
+        platform: 'whatsapp',
+        chatKey,
+        chatId: evt.chatId,
+        conversationId,
+        cardMessageId: '',
+        baselineStepIndex,
+        tools: [],
+        lastProgressAt: 0,
+        settled: false,
+        resolve,
+        pollTimer: null,
+        timeoutTimer: null,
+      };
+
+      activeTurns.set(conversationId, turn);
+
+      const timeoutMs = Number(waCfg.turnTimeoutMs) || 600000;
+      turn.timeoutTimer = setTimeout(() => {
+        void failTurn(turn, `等待 Antigravity 回复超时（>${Math.round(timeoutMs / 1000)}s）。`);
+      }, timeoutMs);
+      turn.timeoutTimer.unref?.();
+
+      turn.pollTimer = setInterval(async () => {
+        if (turn.settled) return;
+        try {
+          if (agyClient.isLsAvailable()) {
+            const conv = await agyClient.getConversation(conversationId);
+            if (conv?.state?.runState === 'RUN_STATE_IDLE') {
+              const paths = resolveTranscriptPaths(conversationId, '', appDataDir);
+              const reply = await extractLatestAssistantReply(paths, {
+                afterStepIndex: turn.baselineStepIndex,
+                retryCount: 1,
+                retryDelayMs: 0,
+              });
+              if (reply?.content) {
+                void finalizeTurn(turn, '');
+              }
+            }
+          }
+        } catch {
+          // Poller is best-effort fallback
+        }
+      }, pollIntervalMs);
+      turn.pollTimer.unref?.();
+    });
+  }
+
+  async function handleIncomingWhatsappMessage(evt) {
+    if (!evt || !whatsappChannel) return;
+    const config = getConfig();
+    const waCfg = config?.whatsapp || {};
+    const status = whatsappChannel.getStatus();
+
+    const normalizedAllow = (Array.isArray(waCfg.allowNumbers) ? waCfg.allowNumbers : [])
+      .map((item) => normalizeWhatsappNumber(item))
+      .filter(Boolean);
+    const senderNum = normalizeWhatsappNumber(evt.senderId);
+    const selfOnly = waCfg.selfOnly !== false;
+
+    if (selfOnly) {
+      const allowedInSelfMode =
+        evt.isSelfChat || (normalizedAllow.length > 0 && normalizedAllow.includes(senderNum));
+      if (!allowedInSelfMode) {
+        return;
+      }
+    } else if (normalizedAllow.length > 0 && !evt.isSelfChat && !normalizedAllow.includes(senderNum)) {
+      return;
+    }
+
+    const text = String(evt.text || '').trim();
+    if (!text) return;
+
+    const chatKey = makeChatKey({
+      channel: 'whatsapp',
+      chatId: evt.chatId,
+    });
+
+    const cmdResult = await handleCommand({
+      text,
+      chatKey,
+      store,
+      agyClient,
+      config,
+      channel: 'whatsapp',
+      channelStatus: status,
+      feishuStatus: feishuChannel.getStatus(),
+      sessionCache,
+      getModelCatalog,
+      modelCache,
+    });
+
+    if (cmdResult.handled) {
+      addLog('info', `Executed command in ${chatKey}`, { command: text.split(/\s+/)[0] });
+      const replyBody = cmdResult.text || cardToPlainText(cmdResult.card);
+      if (replyBody) {
+        await whatsappChannel.sendText(evt.chatId, replyBody);
+      }
+      return;
+    }
+
+    const activeCount = inFlightCounts.get(chatKey) || 0;
+    if (activeCount > 0) {
+      try {
+        await whatsappChannel.sendText(
+          evt.chatId,
+          '⏳ 当前会话上一条任务仍在处理中，已加入排队等待执行...'
+        );
+      } catch {
+        // Best-effort queue notice
+      }
+    }
+
+    inFlightCounts.set(chatKey, activeCount + 1);
+    const prevQueue = chatQueues.get(chatKey) || Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => executeWhatsappTurn({ chatKey, evt, text }))
+      .finally(() => {
+        const remaining = (inFlightCounts.get(chatKey) || 1) - 1;
+        if (remaining <= 0) {
+          inFlightCounts.delete(chatKey);
+        } else {
+          inFlightCounts.set(chatKey, remaining);
+        }
+      });
+
+    chatQueues.set(chatKey, nextTask);
+    await nextTask;
+  }
+
   return {
     handleIncomingMessage,
     handleIncomingQqMessage,
@@ -2019,6 +2531,8 @@ export function createRouter({
     handleIncomingWecomMessage,
     handleIncomingSlackMessage,
     handleIncomingTelegramMessage,
+    handleIncomingDiscordMessage,
+    handleIncomingWhatsappMessage,
     onHookEvent,
     getLogs() {
       return [...logs];

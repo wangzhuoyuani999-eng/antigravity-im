@@ -7,6 +7,7 @@ const STATE_LABEL = {
   connected: '已连接',
   connecting: '连接中...',
   reconnecting: '重连中...',
+  qr: '待扫码',
   error: '连接异常',
   stopped: '未连接',
 };
@@ -109,34 +110,88 @@ let lastHandledWxQrErrorKey = '';
 let lastRenderedWcQrKey = '';
 let lastHandledWcQrSuccessId = '';
 let lastHandledWcQrErrorKey = '';
+let lastRenderedWaQrKey = '';
+let lastHandledWaQrSuccessId = '';
+let lastHandledWaQrErrorKey = '';
 let pollTimerId = null;
 let currentPollIntervalMs = 5000;
 
 function setActiveTab(tab) {
-  const target =
-    tab === 'qq'
-      ? 'qq'
-      : tab === 'dingtalk'
-        ? 'dingtalk'
-        : tab === 'wechat'
-          ? 'wechat'
-          : tab === 'wecom'
-            ? 'wecom'
-            : tab === 'slack'
-              ? 'slack'
-              : tab === 'telegram'
-                ? 'telegram'
-                : 'feishu';
+  const validTabs = [
+    'feishu',
+    'qq',
+    'dingtalk',
+    'wechat',
+    'wecom',
+    'slack',
+    'telegram',
+    'discord',
+    'whatsapp',
+  ];
+  const target = validTabs.includes(tab) ? tab : 'feishu';
   document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
   });
-  $('panel-feishu').classList.toggle('hidden', target !== 'feishu');
-  $('panel-qq').classList.toggle('hidden', target !== 'qq');
-  $('panel-dingtalk').classList.toggle('hidden', target !== 'dingtalk');
-  $('panel-wechat').classList.toggle('hidden', target !== 'wechat');
-  $('panel-wecom').classList.toggle('hidden', target !== 'wecom');
-  $('panel-slack').classList.toggle('hidden', target !== 'slack');
-  $('panel-telegram').classList.toggle('hidden', target !== 'telegram');
+  for (const name of validTabs) {
+    $(`panel-${name}`).classList.toggle('hidden', target !== name);
+  }
+}
+
+function renderWhatsappQrState(qr, fullState) {
+  const panel = $('wa-qr-panel');
+  const svgBox = $('wa-qr-svg-box');
+  const statusEl = $('wa-qr-status-text');
+  const cancelBtn = $('btn-wa-qr-cancel');
+  const startBtn = $('btn-wa-qr-start');
+
+  if (!qr || qr.state === 'idle' || qr.state === 'cancelled') {
+    panel.classList.add('hidden');
+    cancelBtn.classList.add('hidden');
+    startBtn.disabled = false;
+    lastRenderedWaQrKey = '';
+    svgBox.innerHTML = '';
+    return;
+  }
+
+  const isActive = QR_ACTIVE_STATES.has(qr.state);
+  cancelBtn.classList.toggle('hidden', !isActive);
+  startBtn.disabled = qr.state === 'starting';
+
+  if (qr.qrSvg) {
+    panel.classList.remove('hidden');
+    const renderKey = `${qr.sessionId}:${qr.qrSvg}`;
+    if (lastRenderedWaQrKey !== renderKey) {
+      svgBox.innerHTML = qr.qrSvg;
+      lastRenderedWaQrKey = renderKey;
+    }
+    const remainSec = qr.expiresAt
+      ? Math.max(0, Math.ceil((qr.expiresAt - Date.now()) / 1000))
+      : 0;
+    statusEl.textContent =
+      remainSec > 0
+        ? `请使用手机 WhatsApp「已关联的设备」扫码（自动刷新剩余 ${remainSec}s）`
+        : '请使用手机 WhatsApp「已关联的设备」扫码';
+    return;
+  }
+
+  panel.classList.add('hidden');
+  svgBox.innerHTML = '';
+  lastRenderedWaQrKey = '';
+
+  if (qr.state === 'success' && qr.sessionId && qr.sessionId !== lastHandledWaQrSuccessId) {
+    lastHandledWaQrSuccessId = qr.sessionId;
+    const phoneLabel = qr.result?.phoneNumber ? ` (${qr.result.phoneNumber})` : '';
+    showAlert(`WhatsApp 已成功关联设备${phoneLabel}！`, 'success');
+    if (fullState) {
+      renderState(fullState, { hydrateForm: true });
+    }
+  } else if (qr.state === 'error') {
+    const errKey = `${qr.sessionId}:${qr.state}:${qr.error || ''}`;
+    if (errKey !== lastHandledWaQrErrorKey) {
+      lastHandledWaQrErrorKey = errKey;
+      showAlert(qr.error || 'WhatsApp 扫码绑定失败，请重试。', 'error');
+    }
+  }
 }
 
 function renderWecomQrState(qr, fullState) {
@@ -487,13 +542,14 @@ function renderQrState(qr, fullState) {
   }
 }
 
-function scheduleNextPoll(feishuQr, qqQr, dingtalkQr, wechatQr, wecomQr) {
+function scheduleNextPoll(feishuQr, qqQr, dingtalkQr, wechatQr, wecomQr, whatsappQr) {
   const active =
     (feishuQr && QR_ACTIVE_STATES.has(feishuQr.state)) ||
     (qqQr && QR_ACTIVE_STATES.has(qqQr.state)) ||
     (dingtalkQr && QR_ACTIVE_STATES.has(dingtalkQr.state)) ||
     (wechatQr && QR_ACTIVE_STATES.has(wechatQr.state)) ||
-    (wecomQr && QR_ACTIVE_STATES.has(wecomQr.state));
+    (wecomQr && QR_ACTIVE_STATES.has(wecomQr.state)) ||
+    (whatsappQr && QR_ACTIVE_STATES.has(whatsappQr.state));
   const targetMs = active ? 2000 : 5000;
   if (pollTimerId && currentPollIntervalMs === targetMs) return;
   if (pollTimerId) clearInterval(pollTimerId);
@@ -546,6 +602,18 @@ function renderState(state, { hydrateForm = false } = {}) {
   tgBadge.className = `badge badge-${tgStatusKey}`;
   tgBadge.textContent = `TG: ${STATE_LABEL[tgStatusKey] || tgStatusKey}`;
 
+  const dcStatus = state?.discordStatus || {};
+  const dcBadge = $('dc-status-badge');
+  const dcStatusKey = dcStatus.state || 'stopped';
+  dcBadge.className = `badge badge-${dcStatusKey}`;
+  dcBadge.textContent = `Discord: ${STATE_LABEL[dcStatusKey] || dcStatusKey}`;
+
+  const waStatus = state?.whatsappStatus || {};
+  const waBadge = $('wa-status-badge');
+  const waStatusKey = waStatus.state || 'stopped';
+  waBadge.className = `badge badge-${waStatusKey}`;
+  waBadge.textContent = `WA: ${STATE_LABEL[waStatusKey] || waStatusKey}`;
+
   const botParts = [];
   if (status.botName) botParts.push(`机器人: ${status.botName}`);
   if (status.botOpenId) botParts.push(`OpenID: ${status.botOpenId}`);
@@ -580,6 +648,16 @@ function renderState(state, { hydrateForm = false } = {}) {
   if (tgStatus.botUsername) tgBotParts.push(`@${tgStatus.botUsername}`);
   $('tg-bot-meta').textContent = tgBotParts.join(' · ');
 
+  const dcBotParts = [];
+  if (dcStatus.botName) dcBotParts.push(`Bot: ${dcStatus.botName}`);
+  if (dcStatus.botUserId) dcBotParts.push(`ID: ${dcStatus.botUserId}`);
+  $('dc-bot-meta').textContent = dcBotParts.join(' · ');
+
+  const waBotParts = [];
+  if (waStatus.phoneNumber) waBotParts.push(`手机号: ${waStatus.phoneNumber}`);
+  if (waStatus.hasAuth) waBotParts.push('已保留本地凭证');
+  $('wa-bot-meta').textContent = waBotParts.join(' · ');
+
   const errMsg =
     status.lastError ||
     qqStatus.lastError ||
@@ -587,7 +665,9 @@ function renderState(state, { hydrateForm = false } = {}) {
     wxStatus.lastError ||
     wcStatus.lastError ||
     slackStatus.lastError ||
-    tgStatus.lastError;
+    tgStatus.lastError ||
+    dcStatus.lastError ||
+    waStatus.lastError;
   if (errMsg) {
     showAlert(`连接状态异常: ${errMsg}`, 'error');
   }
@@ -694,6 +774,28 @@ function renderState(state, { hydrateForm = false } = {}) {
       ? tgCfg.allowUserIds.join(', ')
       : '';
     $('tg-groupRequireMention').checked = tgCfg.groupRequireMention !== false;
+
+    const dcCfg = state?.config?.discord || {};
+    $('dc-enabled').checked = Boolean(dcCfg.enabled);
+    $('dc-botToken').value = '';
+    $('dc-botToken').placeholder = dcCfg.hasBotToken
+      ? `已保存 (${dcCfg.botTokenMasked})，留空保持不变`
+      : '输入 Discord Bot Token';
+    renderModelSelect('dc-defaultModel', models, defaultModelId, dcCfg.defaultModel || '');
+    $('dc-defaultProjectId').value = dcCfg.defaultProjectId || '';
+    $('dc-allowUserIds').value = Array.isArray(dcCfg.allowUserIds)
+      ? dcCfg.allowUserIds.join(', ')
+      : '';
+    $('dc-groupRequireMention').checked = dcCfg.groupRequireMention !== false;
+
+    const waCfg = state?.config?.whatsapp || {};
+    $('wa-enabled').checked = Boolean(waCfg.enabled);
+    $('wa-selfOnly').checked = waCfg.selfOnly !== false;
+    renderModelSelect('wa-defaultModel', models, defaultModelId, waCfg.defaultModel || '');
+    $('wa-defaultProjectId').value = waCfg.defaultProjectId || '';
+    $('wa-allowNumbers').value = Array.isArray(waCfg.allowNumbers)
+      ? waCfg.allowNumbers.join(', ')
+      : '';
   } else {
     if (models.length > 0 || $('defaultModel').options.length <= 1) {
       renderModelSelect('defaultModel', models, defaultModelId, $('defaultModel').value);
@@ -715,6 +817,12 @@ function renderState(state, { hydrateForm = false } = {}) {
     }
     if (models.length > 0 || $('tg-defaultModel').options.length <= 1) {
       renderModelSelect('tg-defaultModel', models, defaultModelId, $('tg-defaultModel').value);
+    }
+    if (models.length > 0 || $('dc-defaultModel').options.length <= 1) {
+      renderModelSelect('dc-defaultModel', models, defaultModelId, $('dc-defaultModel').value);
+    }
+    if (models.length > 0 || $('wa-defaultModel').options.length <= 1) {
+      renderModelSelect('wa-defaultModel', models, defaultModelId, $('wa-defaultModel').value);
     }
   }
 
@@ -781,7 +889,40 @@ function renderState(state, { hydrateForm = false } = {}) {
   renderDingtalkQrState(state?.dingtalkQr, hydrateForm ? null : state);
   renderWechatQrState(state?.wechatQr, hydrateForm ? null : state);
   renderWecomQrState(state?.wecomQr, hydrateForm ? null : state);
-  scheduleNextPoll(state?.qr, state?.qqQr, state?.dingtalkQr, state?.wechatQr, state?.wecomQr);
+  renderWhatsappQrState(state?.whatsappQr, hydrateForm ? null : state);
+  scheduleNextPoll(
+    state?.qr,
+    state?.qqQr,
+    state?.dingtalkQr,
+    state?.wechatQr,
+    state?.wecomQr,
+    state?.whatsappQr
+  );
+}
+
+function readDiscordFormConfig() {
+  return {
+    discord: {
+      enabled: $('dc-enabled').checked,
+      botToken: $('dc-botToken').value.trim(),
+      defaultModel: $('dc-defaultModel').value.trim(),
+      defaultProjectId: $('dc-defaultProjectId').value.trim(),
+      allowUserIds: $('dc-allowUserIds').value,
+      groupRequireMention: $('dc-groupRequireMention').checked,
+    },
+  };
+}
+
+function readWhatsappFormConfig() {
+  return {
+    whatsapp: {
+      enabled: $('wa-enabled').checked,
+      selfOnly: $('wa-selfOnly').checked,
+      defaultModel: $('wa-defaultModel').value.trim(),
+      defaultProjectId: $('wa-defaultProjectId').value.trim(),
+      allowNumbers: $('wa-allowNumbers').value,
+    },
+  };
 }
 
 function readWecomFormConfig() {
@@ -1302,6 +1443,106 @@ $('btn-tg-disconnect').addEventListener('click', async () => {
   }
 });
 
+$('dc-config-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('btn-dc-save').disabled = true;
+  try {
+    showAlert('正在保存并重连 Discord 机器人...', 'info');
+    const nextState = await requestJson('/api/discord/config', 'POST', readDiscordFormConfig());
+    renderState(nextState, { hydrateForm: true });
+    if (!nextState?.discordStatus?.lastError) {
+      showAlert('Discord 配置已保存，已应用最新连接状态。', 'success');
+    }
+  } catch (err) {
+    showAlert(`Discord 保存失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-dc-save').disabled = false;
+  }
+});
+
+$('btn-dc-test').addEventListener('click', async () => {
+  $('btn-dc-test').disabled = true;
+  try {
+    showAlert('正在测试 Discord 凭证...', 'info');
+    const info = await requestJson('/api/discord/test', 'POST', readDiscordFormConfig());
+    showAlert(`Discord 凭证有效！机器人: ${info.botName || info.botUsername || '-'}`, 'success');
+  } catch (err) {
+    showAlert(`Discord 凭证校验失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-dc-test').disabled = false;
+  }
+});
+
+$('btn-dc-disconnect').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/discord/disconnect', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已断开 Discord Gateway 长连接。', 'success');
+  } catch (err) {
+    showAlert(`断开失败: ${err.message}`, 'error');
+  }
+});
+
+$('wa-config-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('btn-wa-save').disabled = true;
+  try {
+    showAlert('正在保存并重连 WhatsApp...', 'info');
+    const nextState = await requestJson('/api/whatsapp/config', 'POST', readWhatsappFormConfig());
+    renderState(nextState, { hydrateForm: true });
+    if (!nextState?.whatsappStatus?.lastError) {
+      showAlert('WhatsApp 配置已保存，已应用最新连接状态。', 'success');
+    }
+  } catch (err) {
+    showAlert(`WhatsApp 保存失败: ${err.message}`, 'error');
+  } finally {
+    $('btn-wa-save').disabled = false;
+  }
+});
+
+$('btn-wa-disconnect').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/whatsapp/disconnect', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已断开 WhatsApp 连接。', 'success');
+  } catch (err) {
+    showAlert(`断开失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-wa-qr-start').addEventListener('click', async () => {
+  $('btn-wa-qr-start').disabled = true;
+  try {
+    showAlert('正在启动 WhatsApp 扫码关联...', 'info');
+    const nextState = await requestJson('/api/whatsapp/qr/start', 'POST', {});
+    showAlert('');
+    renderState(nextState, { hydrateForm: false });
+  } catch (err) {
+    $('btn-wa-qr-start').disabled = false;
+    showAlert(`生成 WhatsApp 二维码失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-wa-qr-cancel').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/whatsapp/qr/cancel', 'POST', {});
+    renderState(nextState, { hydrateForm: false });
+    showAlert('已取消 WhatsApp 扫码。', 'info');
+  } catch (err) {
+    showAlert(`取消失败: ${err.message}`, 'error');
+  }
+});
+
+$('btn-wa-logout').addEventListener('click', async () => {
+  try {
+    const nextState = await requestJson('/api/whatsapp/logout', 'POST', {});
+    renderState(nextState, { hydrateForm: true });
+    showAlert('已退出 WhatsApp 并清除本地认证凭证。', 'success');
+  } catch (err) {
+    showAlert(`退出失败: ${err.message}`, 'error');
+  }
+});
+
 $('btn-refresh').addEventListener('click', async () => {
   try {
     await refreshState({ hydrateForm: false });
@@ -1327,6 +1568,6 @@ void refreshState({ hydrateForm: true }).catch((err) => {
   showAlert(`初始化失败: ${err.message}`, 'error');
 });
 
-scheduleNextPoll(null, null, null, null, null);
+scheduleNextPoll(null, null, null, null, null, null);
 
 })();

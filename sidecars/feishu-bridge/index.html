@@ -12,7 +12,7 @@
       <header class="header">
         <div>
           <h1>Antigravity IM</h1>
-          <p class="subtitle">飞书 / QQ / 钉钉 / 微信 / 企业微信 / Slack / Telegram 长连接桥接控制台</p>
+          <p class="subtitle">飞书 / QQ / 钉钉 / 微信 / 企业微信 / Slack / Telegram / Discord / WhatsApp 长连接桥接控制台</p>
         </div>
         <div class="header-badges">
           <div id="status-badge" class="badge badge-stopped">飞书: 未连接</div>
@@ -22,6 +22,8 @@
           <div id="wc-status-badge" class="badge badge-stopped">企微: 未连接</div>
           <div id="slack-status-badge" class="badge badge-stopped">Slack: 未连接</div>
           <div id="tg-status-badge" class="badge badge-stopped">TG: 未连接</div>
+          <div id="dc-status-badge" class="badge badge-stopped">Discord: 未连接</div>
+          <div id="wa-status-badge" class="badge badge-stopped">WA: 未连接</div>
         </div>
       </header>
 
@@ -33,6 +35,8 @@
         <button type="button" class="tab-btn" data-tab="wecom">企业微信</button>
         <button type="button" class="tab-btn" data-tab="slack">Slack</button>
         <button type="button" class="tab-btn" data-tab="telegram">Telegram</button>
+        <button type="button" class="tab-btn" data-tab="discord">Discord</button>
+        <button type="button" class="tab-btn" data-tab="whatsapp">WhatsApp</button>
       </nav>
 
       <section id="alert-banner" class="alert hidden"></section>
@@ -722,6 +726,153 @@
               <button type="button" id="btn-tg-test" class="btn btn-secondary">测试凭证</button>
               <button type="submit" id="btn-tg-save" class="btn btn-primary">保存并重连</button>
               <button type="button" id="btn-tg-disconnect" class="btn btn-ghost">断开</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div id="panel-discord" class="tab-panel hidden">
+        <section class="card">
+          <div class="card-header">
+            <h2>Discord 机器人配置</h2>
+            <span id="dc-bot-meta" class="meta"></span>
+          </div>
+
+          <form id="dc-config-form" class="form-grid">
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="dc-enabled" name="enabled" />
+              <span>启用 Discord Gateway 长连接机器人</span>
+            </label>
+
+            <label class="full-span">
+              <span>Bot Token（需开启 Message Content Intent）</span>
+              <input
+                type="password"
+                id="dc-botToken"
+                name="botToken"
+                placeholder="输入 Discord Bot Token"
+                autocomplete="off"
+              />
+            </label>
+
+            <label>
+              <span>默认模型</span>
+              <select id="dc-defaultModel" name="defaultModel">
+                <option value="">跟随 Antigravity 默认</option>
+              </select>
+            </label>
+
+            <label>
+              <span>默认项目 ID（可选）</span>
+              <input
+                type="text"
+                id="dc-defaultProjectId"
+                name="defaultProjectId"
+                placeholder="可选 UUID"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="full-span">
+              <span>允许访问的 Discord User ID / Username 白名单（可选，留空允许所有人）</span>
+              <textarea
+                id="dc-allowUserIds"
+                name="allowUserIds"
+                rows="2"
+                placeholder="123456789012345678, alice"
+              ></textarea>
+            </label>
+
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="dc-groupRequireMention" name="groupRequireMention" />
+              <span>频道内仅在 @机器人 时响应</span>
+            </label>
+
+            <div class="actions full-span">
+              <button type="button" id="btn-dc-test" class="btn btn-secondary">测试凭证</button>
+              <button type="submit" id="btn-dc-save" class="btn btn-primary">保存并重连</button>
+              <button type="button" id="btn-dc-disconnect" class="btn btn-ghost">断开</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div id="panel-whatsapp" class="tab-panel hidden">
+        <section class="card">
+          <div class="card-header">
+            <h2>WhatsApp 扫码绑定（已关联设备）</h2>
+            <span class="meta">Baileys Web 多设备协议</span>
+          </div>
+          <p class="qr-desc">
+            使用手机 WhatsApp「已关联的设备」扫码授权后，即可保存本地会话并在与自己的聊天（或白名单联系人）中使用。
+          </p>
+          <div class="actions">
+            <button type="button" id="btn-wa-qr-start" class="btn btn-primary">
+              生成 WhatsApp 绑定二维码
+            </button>
+            <button type="button" id="btn-wa-qr-cancel" class="btn btn-ghost hidden">
+              取消扫码
+            </button>
+            <button type="button" id="btn-wa-logout" class="btn btn-ghost">
+              退出并清除凭证
+            </button>
+          </div>
+          <div id="wa-qr-panel" class="qr-panel hidden">
+            <div id="wa-qr-svg-box" class="qr-svg-box"></div>
+            <div class="qr-meta">
+              <div id="wa-qr-status-text" class="qr-status">请使用手机 WhatsApp 扫描二维码...</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>WhatsApp 配置</h2>
+            <span id="wa-bot-meta" class="meta"></span>
+          </div>
+
+          <form id="wa-config-form" class="form-grid">
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="wa-enabled" name="enabled" />
+              <span>启用 WhatsApp 自动重连</span>
+            </label>
+
+            <label>
+              <span>默认模型</span>
+              <select id="wa-defaultModel" name="defaultModel">
+                <option value="">跟随 Antigravity 默认</option>
+              </select>
+            </label>
+
+            <label>
+              <span>默认项目 ID（可选）</span>
+              <input
+                type="text"
+                id="wa-defaultProjectId"
+                name="defaultProjectId"
+                placeholder="可选 UUID"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="full-span">
+              <span>允许访问的手机号白名单（可选，逗号或换行分隔，如 8613800138000）</span>
+              <textarea
+                id="wa-allowNumbers"
+                name="allowNumbers"
+                rows="2"
+                placeholder="8613800138000"
+              ></textarea>
+            </label>
+
+            <label class="checkbox-row full-span">
+              <input type="checkbox" id="wa-selfOnly" name="selfOnly" />
+              <span>仅本人 / 白名单可用（防止自动回复他人私聊或群消息）</span>
+            </label>
+
+            <div class="actions full-span">
+              <button type="submit" id="btn-wa-save" class="btn btn-primary">保存并重连</button>
+              <button type="button" id="btn-wa-disconnect" class="btn btn-ghost">断开</button>
             </div>
           </form>
         </section>

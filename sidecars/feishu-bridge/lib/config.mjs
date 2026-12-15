@@ -77,6 +77,23 @@ export const DEFAULT_CONFIG = Object.freeze({
     defaultProjectId: '',
     turnTimeoutMs: 600000,
   },
+  discord: {
+    enabled: false,
+    botToken: '',
+    groupRequireMention: true,
+    allowUserIds: [],
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
+  whatsapp: {
+    enabled: false,
+    selfOnly: true,
+    allowNumbers: [],
+    defaultModel: '',
+    defaultProjectId: '',
+    turnTimeoutMs: 600000,
+  },
 });
 
 export function resolveDataDir(env = process.env, homeDir = homedir()) {
@@ -451,6 +468,71 @@ function normalizeTelegramSection(raw = {}, base = DEFAULT_CONFIG.telegram) {
   };
 }
 
+function normalizeDiscordSection(raw = {}, base = DEFAULT_CONFIG.discord) {
+  let botToken = base.botToken || '';
+  if (raw?.clearBotToken === true) {
+    botToken = '';
+  } else if (typeof raw?.botToken === 'string') {
+    const candidate = raw.botToken.trim();
+    if (candidate && candidate !== MASKED_SECRET_SENTINEL) {
+      botToken = candidate;
+    }
+  }
+
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    botToken,
+    groupRequireMention:
+      typeof raw?.groupRequireMention === 'boolean'
+        ? raw.groupRequireMention
+        : base.groupRequireMention !== false,
+    allowUserIds:
+      raw?.allowUserIds !== undefined
+        ? normalizeAllowOpenIds(raw.allowUserIds)
+        : normalizeAllowOpenIds(base.allowUserIds),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
+function normalizeWhatsappSection(raw = {}, base = DEFAULT_CONFIG.whatsapp) {
+  const parsedTimeout = Number(raw?.turnTimeoutMs ?? base.turnTimeoutMs ?? 600000);
+  const turnTimeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.min(3600000, Math.max(10000, Math.round(parsedTimeout)))
+    : 600000;
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(base.enabled),
+    selfOnly:
+      typeof raw?.selfOnly === 'boolean' ? raw.selfOnly : base.selfOnly !== false,
+    allowNumbers:
+      raw?.allowNumbers !== undefined
+        ? normalizeAllowOpenIds(raw.allowNumbers)
+        : normalizeAllowOpenIds(base.allowNumbers),
+    defaultModel:
+      typeof raw?.defaultModel === 'string'
+        ? raw.defaultModel.trim()
+        : String(base.defaultModel || '').trim(),
+    defaultProjectId:
+      typeof raw?.defaultProjectId === 'string'
+        ? raw.defaultProjectId.trim()
+        : String(base.defaultProjectId || '').trim(),
+    turnTimeoutMs,
+  };
+}
+
 export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const baseFeishu = existing?.feishu ?? DEFAULT_CONFIG.feishu;
   const baseQq = existing?.qq ?? DEFAULT_CONFIG.qq;
@@ -459,6 +541,8 @@ export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const baseWecom = existing?.wecom ?? DEFAULT_CONFIG.wecom;
   const baseSlack = existing?.slack ?? DEFAULT_CONFIG.slack;
   const baseTelegram = existing?.telegram ?? DEFAULT_CONFIG.telegram;
+  const baseDiscord = existing?.discord ?? DEFAULT_CONFIG.discord;
+  const baseWhatsapp = existing?.whatsapp ?? DEFAULT_CONFIG.whatsapp;
   const hasFeishuKey = Boolean(incoming?.feishu && typeof incoming.feishu === 'object');
   const hasQqKey = Boolean(incoming?.qq && typeof incoming.qq === 'object');
   const hasDingtalkKey = Boolean(incoming?.dingtalk && typeof incoming.dingtalk === 'object');
@@ -466,6 +550,8 @@ export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const hasWecomKey = Boolean(incoming?.wecom && typeof incoming.wecom === 'object');
   const hasSlackKey = Boolean(incoming?.slack && typeof incoming.slack === 'object');
   const hasTelegramKey = Boolean(incoming?.telegram && typeof incoming.telegram === 'object');
+  const hasDiscordKey = Boolean(incoming?.discord && typeof incoming.discord === 'object');
+  const hasWhatsappKey = Boolean(incoming?.whatsapp && typeof incoming.whatsapp === 'object');
   const isFlatFeishu =
     !hasFeishuKey &&
     !hasQqKey &&
@@ -473,7 +559,9 @@ export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
     !hasWechatKey &&
     !hasWecomKey &&
     !hasSlackKey &&
-    !hasTelegramKey;
+    !hasTelegramKey &&
+    !hasDiscordKey &&
+    !hasWhatsappKey;
 
   const rawFeishu = hasFeishuKey ? incoming.feishu : isFlatFeishu ? incoming : {};
   const rawQq = hasQqKey ? incoming.qq : {};
@@ -482,6 +570,8 @@ export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
   const rawWecom = hasWecomKey ? incoming.wecom : {};
   const rawSlack = hasSlackKey ? incoming.slack : {};
   const rawTelegram = hasTelegramKey ? incoming.telegram : {};
+  const rawDiscord = hasDiscordKey ? incoming.discord : {};
+  const rawWhatsapp = hasWhatsappKey ? incoming.whatsapp : {};
 
   return {
     feishu: normalizeFeishuSection(rawFeishu, baseFeishu),
@@ -491,6 +581,8 @@ export function normalizeConfig(incoming = {}, existing = DEFAULT_CONFIG) {
     wecom: normalizeWecomSection(rawWecom, baseWecom),
     slack: normalizeSlackSection(rawSlack, baseSlack),
     telegram: normalizeTelegramSection(rawTelegram, baseTelegram),
+    discord: normalizeDiscordSection(rawDiscord, baseDiscord),
+    whatsapp: normalizeWhatsappSection(rawWhatsapp, baseWhatsapp),
   };
 }
 
@@ -521,6 +613,8 @@ export function maskConfigForUi(config) {
   const wecom = config?.wecom ?? DEFAULT_CONFIG.wecom;
   const slack = config?.slack ?? DEFAULT_CONFIG.slack;
   const telegram = config?.telegram ?? DEFAULT_CONFIG.telegram;
+  const discord = config?.discord ?? DEFAULT_CONFIG.discord;
+  const whatsapp = config?.whatsapp ?? DEFAULT_CONFIG.whatsapp;
   return {
     feishu: {
       ...feishu,
@@ -566,6 +660,15 @@ export function maskConfigForUi(config) {
       botToken: '',
       hasBotToken: Boolean(telegram.botToken),
       botTokenMasked: maskSecret(telegram.botToken),
+    },
+    discord: {
+      ...discord,
+      botToken: '',
+      hasBotToken: Boolean(discord.botToken),
+      botTokenMasked: maskSecret(discord.botToken),
+    },
+    whatsapp: {
+      ...whatsapp,
     },
   };
 }

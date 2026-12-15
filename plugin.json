@@ -2,12 +2,12 @@
   "name": "antigravity-im",
   "displayName": "Antigravity IM",
   "version": "0.1.0",
-  "description": "Connect Feishu (Lark), QQ, DingTalk, WeChat, WeCom, Slack, and Telegram bots to local Antigravity conversations via long connection and polling.",
+  "description": "Connect Feishu (Lark), QQ, DingTalk, WeChat, WeCom, Slack, Telegram, Discord, and WhatsApp to local Antigravity conversations.",
   "homepage": "https://github.com/wangzhuoyuani999-eng/antigravity-im",
   "repository": "https://github.com/wangzhuoyuani999-eng/antigravity-im",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Antigravity IM sidecar panel to configure Feishu, QQ, DingTalk, WeChat, WeCom, Slack, or Telegram",
+    "Open the Antigravity IM sidecar panel to configure Feishu, QQ, DingTalk, WeChat, WeCom, Slack, Telegram, Discord, or WhatsApp",
     "Check the IM bridge connection status across all configured platforms",
     "List active IM to Antigravity conversation bindings"
   ]

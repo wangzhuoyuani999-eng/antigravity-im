@@ -37,51 +37,25 @@ export async function handleCommand({
   const cmd = parseSlashCommand(text);
   if (!cmd) return { handled: false };
 
+  const CHANNEL_META = {
+    feishu: { label: '飞书通道', title: 'Feishu Chat' },
+    qq: { label: 'QQ 通道', title: 'QQ Chat' },
+    dingtalk: { label: '钉钉通道', title: 'DingTalk Chat' },
+    wechat: { label: '微信通道', title: 'WeChat Chat' },
+    wecom: { label: '企业微信通道', title: 'WeCom Chat' },
+    slack: { label: 'Slack 通道', title: 'Slack Chat' },
+    telegram: { label: 'Telegram 通道', title: 'Telegram Chat' },
+    discord: { label: 'Discord 通道', title: 'Discord Chat' },
+    whatsapp: { label: 'WhatsApp 通道', title: 'WhatsApp Chat' },
+  };
   const normalizedChannel = String(channel || 'feishu').toLowerCase();
-  const activeChannel =
-    normalizedChannel === 'qq'
-      ? 'qq'
-      : normalizedChannel === 'dingtalk'
-        ? 'dingtalk'
-        : normalizedChannel === 'wechat'
-          ? 'wechat'
-          : normalizedChannel === 'wecom'
-            ? 'wecom'
-            : normalizedChannel === 'slack'
-              ? 'slack'
-              : normalizedChannel === 'telegram'
-                ? 'telegram'
-                : 'feishu';
+  const activeChannel = Object.hasOwn(CHANNEL_META, normalizedChannel)
+    ? normalizedChannel
+    : 'feishu';
   const activeStatus = channelStatus || feishuStatus;
   const channelCfg = config?.[activeChannel] || config?.feishu || {};
-  const channelLabel =
-    activeChannel === 'qq'
-      ? 'QQ 通道'
-      : activeChannel === 'dingtalk'
-        ? '钉钉通道'
-        : activeChannel === 'wechat'
-          ? '微信通道'
-          : activeChannel === 'wecom'
-            ? '企业微信通道'
-            : activeChannel === 'slack'
-              ? 'Slack 通道'
-              : activeChannel === 'telegram'
-                ? 'Telegram 通道'
-                : '飞书通道';
-  const defaultChatTitle =
-    activeChannel === 'qq'
-      ? 'QQ Chat'
-      : activeChannel === 'dingtalk'
-        ? 'DingTalk Chat'
-        : activeChannel === 'wechat'
-          ? 'WeChat Chat'
-          : activeChannel === 'wecom'
-            ? 'WeCom Chat'
-            : activeChannel === 'slack'
-              ? 'Slack Chat'
-              : activeChannel === 'telegram'
-                ? 'Telegram Chat'
-                : 'Feishu Chat';
+  const channelLabel = CHANNEL_META[activeChannel].label;
+  const defaultChatTitle = CHANNEL_META[activeChannel].title;
 
   const binding = store.get(chatKey);
   const catalog = await getModelCatalog().catch(() => ({ models: [], defaultModelId: '' }));

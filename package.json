@@ -2,7 +2,7 @@
   "name": "antigravity-im",
   "version": "0.1.0",
   "type": "module",
-  "description": "Connect Feishu (Lark), QQ, DingTalk, WeChat, WeCom, Slack, and Telegram bots to local Google Antigravity conversations via long connection and polling.",
+  "description": "Connect Feishu (Lark), QQ, DingTalk, WeChat, WeCom, Slack, Telegram, Discord, and WhatsApp to local Google Antigravity conversations.",
   "keywords": [
     "antigravity",
     "google-antigravity",
@@ -16,6 +16,8 @@
     "wecom",
     "slack",
     "telegram",
+    "discord",
+    "whatsapp",
     "bot"
   ],
   "homepage": "https://github.com/wangzhuoyuani999-eng/antigravity-im#readme",
@@ -61,6 +63,7 @@
     "@tencent-connect/qqbot-connector": "^1.2.0",
     "@tencent-connect/qqbot-nodejs": "^1.1.0",
     "@wecom/aibot-node-sdk": "^1.0.7",
+    "@whiskeysockets/baileys": "^7.2.2",
     "dingtalk-stream": "^2.1.6-beta.1",
     "qrcode": "^1.5.4"
   }

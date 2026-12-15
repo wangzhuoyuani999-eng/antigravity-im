@@ -14,6 +14,7 @@ import {
 } from './lib/config.mjs';
 import { createDingtalkChannel } from './lib/dingtalk-channel.mjs';
 import { createDingtalkQrManager } from './lib/dingtalk-qr.mjs';
+import { createDiscordChannel } from './lib/discord-channel.mjs';
 import { createFeishuChannel } from './lib/feishu-channel.mjs';
 import { createFeishuQrManager } from './lib/feishu-qr.mjs';
 import { startHookServer } from './lib/hook-server.mjs';
@@ -27,6 +28,7 @@ import { createWechatChannel } from './lib/wechat-channel.mjs';
 import { createWechatQrManager } from './lib/wechat-qr.mjs';
 import { createWecomChannel } from './lib/wecom-channel.mjs';
 import { createWecomQrManager } from './lib/wecom-qr.mjs';
+import { createWhatsappChannel } from './lib/whatsapp-channel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
@@ -82,6 +84,8 @@ export async function createBridgeRuntime({
   const wecomChannel = createWecomChannel({ logger });
   const slackChannel = createSlackChannel({ logger });
   const telegramChannel = createTelegramChannel({ logger });
+  const discordChannel = createDiscordChannel({ logger });
+  const whatsappChannel = createWhatsappChannel({ dataDir, logger });
   const qrManager = createFeishuQrManager({
     logger,
     onComplete: async ({ appId, appSecret, domain, openId, addSelfToAllowlist }) => {
@@ -226,6 +230,8 @@ export async function createBridgeRuntime({
     wecomChannel,
     slackChannel,
     telegramChannel,
+    discordChannel,
+    whatsappChannel,
     getModelCatalog,
     appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || '',
     logger,
@@ -248,6 +254,8 @@ export async function createBridgeRuntime({
       wecomStatus: wecomChannel.getStatus(),
       slackStatus: slackChannel.getStatus(),
       telegramStatus: telegramChannel.getStatus(),
+      discordStatus: discordChannel.getStatus(),
+      whatsappStatus: whatsappChannel.getStatus(),
       bindings: store.list(),
       logs: router.getLogs().slice(-50).reverse(),
       models: catalog.models,
@@ -257,6 +265,7 @@ export async function createBridgeRuntime({
       dingtalkQr: dingtalkQrManager.getState(),
       wechatQr: wechatQrManager.getState(),
       wecomQr: wecomQrManager.getState(),
+      whatsappQr: whatsappChannel.getQrState(),
       runtime: {
         lsAvailable: agyClient.isLsAvailable(),
         dataDir,
@@ -678,6 +687,112 @@ export async function createBridgeRuntime({
         };
       }
 
+      if (pathname === '/api/discord/config' && method === 'POST') {
+        const dcPayload =
+          data?.discord && typeof data.discord === 'object' ? data.discord : data || {};
+        config = saveConfig(dataDir, { discord: dcPayload });
+        await discordChannel.start(config, router.handleIncomingDiscordMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/discord/test' && method === 'POST') {
+        const dcPayload =
+          data?.discord && typeof data.discord === 'object' ? data.discord : data || {};
+        const candidate = normalizeConfig({ discord: dcPayload }, config);
+        const info = await discordChannel.testConnection(candidate);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(info),
+        };
+      }
+
+      if (pathname === '/api/discord/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await discordChannel.start(config, router.handleIncomingDiscordMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/discord/disconnect' && method === 'POST') {
+        await discordChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/whatsapp/config' && method === 'POST') {
+        const waPayload =
+          data?.whatsapp && typeof data.whatsapp === 'object' ? data.whatsapp : data || {};
+        config = saveConfig(dataDir, { whatsapp: waPayload });
+        await whatsappChannel.start(config, router.handleIncomingWhatsappMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/whatsapp/reconnect' && method === 'POST') {
+        config = loadConfig(dataDir);
+        await whatsappChannel.start(config, router.handleIncomingWhatsappMessage);
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/whatsapp/disconnect' && method === 'POST') {
+        await whatsappChannel.stop();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/whatsapp/logout' && method === 'POST') {
+        await whatsappChannel.logout();
+        config = saveConfig(dataDir, { whatsapp: { enabled: false } });
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/whatsapp/qr/start' && method === 'POST') {
+        await whatsappChannel.startQrLogin(config, router.handleIncomingWhatsappMessage, {
+          onConnected: () => {
+            config = saveConfig(dataDir, { whatsapp: { enabled: true } });
+          },
+        });
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
+      if (pathname === '/api/whatsapp/qr/cancel' && method === 'POST') {
+        await whatsappChannel.cancelQrLogin();
+        return {
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify(await buildStatePayload()),
+        };
+      }
+
       if (pathname === '/api/bindings/delete' && method === 'POST') {
         const chatKey = String(data?.chatKey || '').trim();
         if (!chatKey) {
@@ -733,6 +848,12 @@ export async function createBridgeRuntime({
     if (config?.telegram?.enabled && config?.telegram?.botToken) {
       await telegramChannel.start(config, router.handleIncomingTelegramMessage);
     }
+    if (config?.discord?.enabled && config?.discord?.botToken) {
+      await discordChannel.start(config, router.handleIncomingDiscordMessage);
+    }
+    if (config?.whatsapp?.enabled && whatsappChannel.getStatus().hasAuth) {
+      await whatsappChannel.start(config, router.handleIncomingWhatsappMessage);
+    }
   }
 
   async function shutdown() {
@@ -741,6 +862,7 @@ export async function createBridgeRuntime({
     dingtalkQrManager.dispose();
     wechatQrManager.dispose();
     wecomQrManager.dispose();
+    whatsappChannel.dispose();
     await feishuChannel.stop();
     await qqChannel.stop();
     await dingtalkChannel.stop();
@@ -748,6 +870,8 @@ export async function createBridgeRuntime({
     await wecomChannel.stop();
     await slackChannel.stop();
     await telegramChannel.stop();
+    await discordChannel.stop();
+    await whatsappChannel.stop();
     await hookServer.close();
   }
 
@@ -849,6 +973,16 @@ export async function startBridgeServer({ port = Number(process.env.PORT || 3849
       ['/api/telegram/test', 'POST'],
       ['/api/telegram/reconnect', 'POST'],
       ['/api/telegram/disconnect', 'POST'],
+      ['/api/discord/config', 'POST'],
+      ['/api/discord/test', 'POST'],
+      ['/api/discord/reconnect', 'POST'],
+      ['/api/discord/disconnect', 'POST'],
+      ['/api/whatsapp/config', 'POST'],
+      ['/api/whatsapp/reconnect', 'POST'],
+      ['/api/whatsapp/disconnect', 'POST'],
+      ['/api/whatsapp/logout', 'POST'],
+      ['/api/whatsapp/qr/start', 'POST'],
+      ['/api/whatsapp/qr/cancel', 'POST'],
       ['/api/bindings/delete', 'POST'],
     ];
 
